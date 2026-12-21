@@ -24,6 +24,8 @@ run the build from a Linux checkout in that distribution.
   `Redis4CatsSuite` is specific to the default version. Keep other integration suite names ending in `Spec`.
 - Set `LIMITS4S_TEST_JAVA_HOME` to fork selected unit tests on another JVM. Keep the build on JDK 25.
   See [compatibility](COMPATIBILITY.md) for the runtime matrix.
+- The build reads both variables when it loads. An sbt server that is already running keeps the values it started
+  with, so run `sbt shutdown` before you change either of them.
 
 Use `ManualClock` for time boundaries. A missing Docker service must fail its suite. Keep real servers in `it`.
 The `examples` and `it` projects are unpublished.
