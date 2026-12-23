@@ -76,6 +76,25 @@ final class LimitMetricsSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
         kit.text should not include "private-error"
     }
 
+    "take the limits as a collection, repeated names and an empty one included" in {
+      val named                                         = List(limit, Limit.fixedWindow("auth", 1, 1.minute), Limit.tokenBucket("events", 5, 5, 1.minute))
+      def seriesOf(limits: Iterable[Limit]): IO[String] =
+        val kit           = MetricsTestkit()
+        given Metrics[IO] = kit.metrics[IO]
+        LimitMetrics.all[IO](limits).flatMap { observer =>
+          val limiter = Limiter(Store.inMemory[IO](ManualClock()), LimiterConfig.default[IO].withObserver(observer))
+          limiter.attempt(check).map(_ => kit.text)
+        }
+      for
+        some <- seriesOf(named)
+        none <- seriesOf(Set.empty)
+      yield
+        some should include("""limit="events"""")
+        some should include("""limit="auth"""")
+        none should include("""limit="unregistered"""")
+        none should not include """limit="events""""
+    }
+
     "keep the decision and the debit when the observer throws or returns a failed effect" in {
       val observer = LimiterObserver[IO] {
         case _: LimiterEvent.StoreDuration => throw new IllegalStateException("thrown")

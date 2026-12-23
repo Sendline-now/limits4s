@@ -32,6 +32,8 @@ The server tests run on Java 25. The store module tests on Java 17 exercise conf
 The core has no dependency beyond the Scala and Java libraries. The testkit adds only the core.
 The `redis4cats-effects` 2.0.6 recipe is tested with Lettuce 6.8.2.RELEASE only.
 Do not upgrade its Lettuce dependency to 7.9.0.RELEASE for this recipe.
+The server tests also passed with Netty 4.2.22.Final under Lettuce 6.8.2.RELEASE, in case another library brings it in.
+CI does not repeat that combination.
 
 ## Servers
 

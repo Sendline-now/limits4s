@@ -5,7 +5,8 @@
 ## Register metrics
 
 Add `limits4s-metrics4s` and supply your application's `Metrics[F]`. Register once with the limits you use.
-Attach the resulting observer when creating the limiter.
+Attach the resulting observer when creating the limiter. When the limits are already in a collection,
+pass it to `LimitMetrics.all`.
 
 ```scala
 import scala.concurrent.duration.*
