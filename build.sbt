@@ -166,7 +166,7 @@ lazy val lettuce = project
   .settings(commonSettings)
   .settings(
     name := "limits4s-lettuce",
-    libraryDependencies ++= Dependencies.Lettuce.core +: Dependencies.Lettuce.netty,
+    libraryDependencies ++= Dependencies.Lettuce.core +: Dependencies.Lettuce.reactor +: Dependencies.Lettuce.netty,
   )
   .dependsOn(core)
 
@@ -216,7 +216,14 @@ lazy val examples = project
   .settings(unpublished)
   .settings(
     name := "limits4s-examples",
-    libraryDependencies ++= Seq(Dependencies.Redis4Cats.effects, Dependencies.Cats.catsEffect3, Dependencies.Zio.redis, Dependencies.Cats.catsEffect3Testing % Test),
+    libraryDependencies ++= Seq(
+      Dependencies.Redis4Cats.effects,
+      Dependencies.Cats.catsEffect3,
+      Dependencies.Zio.redis,
+      Dependencies.Tapir.circe,
+      Dependencies.Tapir.http4sServer,
+      Dependencies.Cats.catsEffect3Testing % Test,
+    ),
   )
   .dependsOn(core, cats, zio, kyo, rapid, lettuce, zioRedis, tapir, http4s, metrics4s, testkit)
 

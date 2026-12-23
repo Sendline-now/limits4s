@@ -79,6 +79,17 @@ final class StepsSpec extends AnyWordSpec, Matchers:
       Steps(Some(empty), 4, larger.forKey("k")).after.resetAfter shouldBe 6.millis
     }
 
+    "make a caller who spent five units at once wait as long as the guide says" in {
+      val fixed                                       = Limit.fixedWindow("fixed", 5, 1.hour)
+      val sliding                                     = Limit.slidingWindow("sliding", 5, 1.hour)
+      val tokens                                      = Limit.tokenBucket("tokens", 5, 5, 1.hour)
+      def wait(limit: Limit, spentAt: FiniteDuration) =
+        val now = spentAt.toMillis
+        Steps(Some(Steps(None, now, limit.forKey("k", 5)).next), now, limit.forKey("k")).before.retryAfter
+      List(fixed, sliding, tokens).map(wait(_, Duration.Zero)) shouldBe List(60.minutes, 72.minutes, 12.minutes)
+      List(fixed, sliding, tokens).map(wait(_, 59.minutes)) shouldBe List(1.minute, 13.minutes, 12.minutes)
+    }
+
     "forget the old shape when a limit changes algorithm or parameters" in {
       val old    = Steps(None, 0, Limit.fixedWindow("name", 1, 1.day).forKey("k")).next
       val limits = List(Limit.fixedWindow("name", 2, 1.day), Limit.slidingWindow("name", 2, 1.day), Limit.tokenBucket("name", 2, 1, 1.day))

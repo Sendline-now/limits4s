@@ -62,6 +62,11 @@ final class LimitMetricsSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
         calls(Operation.Attempt) shouldBe Some(3L)
         calls(Operation.Peek) shouldBe Some(2L)
         calls(Operation.Reset) shouldBe Some(2L)
+        val series    = kit.text.linesIterator.toList
+        val decisions = series.filter(_.startsWith("limits_decisions"))
+        decisions.exists(_.contains("operation=\"peek\"")) shouldBe true
+        decisions.exists(_.contains("operation=\"reset\"")) shouldBe false
+        series.exists(line => line.startsWith("limits_store_errors") && line.contains("operation=\"reset\"")) shouldBe true
         kit.text should not include "private-key"
         kit.text should not include "another-key"
         count("unregistered", Operation.Attempt, Outcome.Allowed) shouldBe 1.0

@@ -5,7 +5,7 @@
 ## Scala and Java
 
 The published modules use `Scala 3.9.0` and target Java 17 class files. The integration project compiles on
-`Scala 3.10.1`. Building the complete tree requires JDK 25 and `sbt 2.1.3`.
+`Scala 3.10.1`. Building the complete tree requires JDK 25 and `sbt 2.1.4`.
 
 | Modules | Lowest JVM tested for unit tests |
 | --- | --- |
@@ -23,7 +23,7 @@ The server tests run on Java 25. The store module tests on Java 17 exercise conf
 | `limits4s-zio` | `zio` 2.1.28 |
 | `limits4s-kyo` | `kyo-core` 1.0.0-RC7 |
 | `limits4s-rapid` | `rapid-core` 2.10.0 |
-| `limits4s-lettuce` | `lettuce-core` 6.8.2.RELEASE with Netty 4.1.142.Final, also tested on Lettuce 7.9.0.RELEASE |
+| `limits4s-lettuce` | `lettuce-core` 6.8.2.RELEASE with Netty 4.1.142.Final and Reactor 3.8.10, also tested on Lettuce 7.9.0.RELEASE |
 | `limits4s-zio-redis` | `zio-redis` 1.3.3 |
 | `limits4s-tapir` | `tapir-server` 1.14.5 |
 | `limits4s-http4s` | `http4s-server` and `http4s-client` 0.23.39 |

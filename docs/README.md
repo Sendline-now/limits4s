@@ -7,7 +7,7 @@
 | [Getting started](getting-started.md) | Count failed sign-ins and clear the counter on success. |
 | [Limits and algorithms](limits-and-algorithms.md) | Select an algorithm, assign costs and combine checks. |
 | [Stores](stores.md) | Choose a store, reuse a connection or implement a client. |
-| [HTTP](http.md) | Select trusted keys and return quota headers from `Tapir` or `http4s`. |
+| [HTTP](http.md) | Select trusted keys and return quota headers or a JSON refusal from `Tapir` or `http4s`. |
 | [Outgoing calls](outgoing-calls.md) | Wait for capacity before sending a request. |
 | [Runtimes](runtimes.md) | Use Lettuce with `cats-effect`, `ZIO`, `Kyo` or `rapid`. |
 | [Observability](observability.md) | Separate previews from charges and track store failures. |

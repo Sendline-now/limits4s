@@ -3,12 +3,16 @@ package limits4s.examples
 import java.nio.file.{Files, Path}
 
 import scala.util.Using
+import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 
-import cats.effect.IO
+import cats.effect.{IO, Ref}
 import org.scalatest.wordspec.AsyncWordSpec
 import org.scalatest.matchers.should.Matchers
 import cats.effect.testing.scalatest.AsyncIOSpec
+import org.http4s.{Header, Method, Request, Status, Uri}
+import sttp.tapir.server.http4s.Http4sServerInterpreter
+import org.typelevel.ci.CIString
 
 import limits4s.Limiter
 import limits4s.testkit.ManualClock
@@ -53,5 +57,37 @@ final class ExamplesSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
         success shouldBe SignIn.Result.SignedIn
         attempts shouldBe List.fill(10)(SignIn.Result.InvalidPassword)
         blocked shouldBe a[SignIn.Result.Limited]
+    }
+
+    "check no more passwords than the limit allows when a hundred guesses arrive together" in {
+      val limiter = Limiter.inMemory[IO](ManualClock())
+      for
+        checked <- Ref.of[IO, Int](0)
+        guess    = checked.update(_ + 1) *> IO.sleep(50.millis).as(false)
+        results <- IO.parReplicateAN(100)(100, SignIn.verify(limiter, "reader@example.org", guess))
+        count   <- checked.get
+      yield
+        count shouldBe 10
+        results.count(_ == SignIn.Result.InvalidPassword) shouldBe 10
+    }
+
+    "answer a refusal with the JSON body and the quota fields" in {
+      val route                 = Http4sServerInterpreter[IO]().toRoutes(JsonRefusal.route(Limiter.inMemory[IO](ManualClock()), _ => IO.unit)).orNotFound
+      def send(content: String) =
+        route(Request[IO](Method.POST, Uri.unsafeFromString("/events")).withEntity(content).putHeaders(Header.Raw(CIString("X-Reader"), "reader")))
+      for
+        invalid <- send("")
+        body    <- invalid.as[String]
+        allowed <- send("opened").replicateA(119)
+        refused <- send("opened")
+        problem <- refused.as[String]
+      yield
+        invalid.status shouldBe Status.BadRequest
+        body shouldBe """{"error":"invalid_event"}"""
+        allowed.map(_.status).distinct shouldBe List(Status.NoContent)
+        refused.status shouldBe Status.TooManyRequests
+        problem shouldBe """{"error":"too_many_events"}"""
+        refused.headers.get(CIString("Retry-After")).map(_.head.value) shouldBe Some("1")
+        refused.headers.get(CIString("RateLimit-Limit")).map(_.head.value) shouldBe Some("120")
     }
   }

@@ -15,15 +15,11 @@ object SignIn:
 
   def verify(limiter: Limiter[IO], email: String, passwordMatches: IO[Boolean]): IO[Result] =
     val check = failures.forKey(email)
-    limiter.peek(check).flatMap {
+    limiter.attempt(check).flatMap {
       case no: Decision.Refused => IO.pure(Result.Limited(no))
       case _: Decision.Allowed  =>
         passwordMatches.flatMap {
           case true  => limiter.reset(check).as(Result.SignedIn)
-          case false =>
-            limiter.attempt(check).map {
-              case no: Decision.Refused => Result.Limited(no)
-              case _: Decision.Allowed  => Result.InvalidPassword
-            }
+          case false => IO.pure(Result.InvalidPassword)
         }
     }

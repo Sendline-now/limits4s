@@ -27,8 +27,8 @@ Use a [shared store](stores.md) if requests can reach several processes.
 
 ## Count only failed sign-ins
 
-Check the limit before running the password check. A wrong password spends one unit. A correct password clears
-the counter. A refusal leaves the password check unevaluated.
+Charge the limit before running the password check. A wrong password has spent its unit. A correct password
+clears the counter. A refusal leaves the password check unevaluated.
 
 ```scala
 import scala.concurrent.duration.*
@@ -46,23 +46,22 @@ object SignIn:
 
   def verify(limiter: Limiter[IO], email: String, passwordMatches: IO[Boolean]): IO[Result] =
     val check = failures.forKey(email)
-    limiter.peek(check).flatMap {
+    limiter.attempt(check).flatMap {
       case no: Decision.Refused => IO.pure(Result.Limited(no))
       case _: Decision.Allowed  =>
         passwordMatches.flatMap {
           case true  => limiter.reset(check).as(Result.SignedIn)
-          case false =>
-            limiter.attempt(check).map {
-              case no: Decision.Refused => Result.Limited(no)
-              case _: Decision.Allowed  => Result.InvalidPassword
-            }
+          case false => IO.pure(Result.InvalidPassword)
         }
     }
 ```
 
-Here the eleventh consecutive failure can be blocked before the password check. The sliding counter is an
-[estimate](limits-and-algorithms.md#sliding-window). Two concurrent requests can both pass `peek`.
-A preview reserves nothing. Each subsequent `attempt` still checks the limit atomically.
+Here the eleventh consecutive failure is blocked before the password check, also when all eleven arrive at
+once. The sliding counter is an [estimate](limits-and-algorithms.md#sliding-window).
+
+Do not replace the first `attempt` with `peek` and a charge after a wrong password. A preview reserves nothing,
+so every guess that arrives before the first charge passes it. The number of passwords checked is then bounded
+by the attacker's concurrency and not by the limit. Use `peek` to show a balance, or where going over is harmless.
 
 ## Choose an outage policy
 
@@ -72,5 +71,10 @@ returns `Decision.Refused` with `RefusalReason.StoreUnavailable`, even if the ot
 All balances and recovery times are then `None` in either decision.
 
 The default retry hint is one second. The configuration above changes it to five seconds for a closed outage.
-The hint is independent of client timeouts. A failed `reset` fails the effect because the counter may still exist.
+The hint is independent of client timeouts.
+
+A refusal with `StoreUnavailable` says that the store did not answer in time, not that nothing was charged.
+A server that [freezes and comes back](stores.md#operating-valkey-and-redis) still runs the commands it had received.
+
+A failed `reset` fails the effect because the counter may still exist.
 Decide how your sign-in flow handles that failure.

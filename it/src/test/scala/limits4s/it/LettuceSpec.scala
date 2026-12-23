@@ -182,6 +182,26 @@ final class LettuceSpec extends AsyncWordSpec, AsyncIOSpec, Matchers, ServiceSui
       }
     }
 
+    "still charge the refused calls when a frozen server resumes" in {
+      Servers.connect(valkey()).use { conn =>
+        val limiter = Limiter(LettuceStore[IO](conn.async(), LettuceConfig.default.withTimeout(100.millis)))
+        val check   = Limit.tokenBucket("frozen", 10, 1, 1.day).onStoreFailure(OnStoreFailure.Refuse).forKey("k")
+        for
+          first   <- limiter.attempt(check)
+          _       <- IO.blocking(conn.sync().clientPause(1000))
+          refused <- limiter.attempt(check).replicateA(3)
+          _       <- IO.sleep(1500.millis)
+          after   <- limiter.peek(check)
+        yield
+          first.states.head.remaining shouldBe Some(9)
+          refused.foreach {
+            case Decision.Refused(_, _, _, RefusalReason.StoreUnavailable) => succeed
+            case other                                                     => fail(other.toString)
+          }
+          after.states.head.remaining shouldBe Some(6)
+      }
+    }
+
     "treat a malformed reply as a failure for open, closed and mixed checks" in {
       Servers.connect(valkey()).use { conn =>
         val real   = new LettuceClientImpl[IO](conn.async(), 250.millis)
