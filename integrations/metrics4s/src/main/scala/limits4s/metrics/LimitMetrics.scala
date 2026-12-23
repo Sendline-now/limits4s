@@ -6,8 +6,10 @@ import limits4s.*
 import limits4s.metrics.internal.{Definitions, Outcome}
 
 object LimitMetrics:
-  def apply[F[*]](first: Limit, others: Limit*)(using metrics: Metrics[F], F: Effect[F]): F[LimiterObserver[F]] = F.suspend {
-    val names = (first +: others).map(_.name).distinct.toList
+  def apply[F[*]](first: Limit, others: Limit*)(using metrics: Metrics[F], F: Effect[F]): F[LimiterObserver[F]] = all(first +: others)
+
+  def all[F[*]](limits: Iterable[Limit])(using metrics: Metrics[F], F: Effect[F]): F[LimiterObserver[F]] = F.suspend {
+    val names = limits.map(_.name).toList.distinct
     val known = names.toSet
     val defs  = new Definitions(names)
     F.flatMap(metrics.register(defs.decisions)) { decisions =>
@@ -32,4 +34,4 @@ object LimitMetrics:
       }
     }
   }
-  end apply
+  end all
