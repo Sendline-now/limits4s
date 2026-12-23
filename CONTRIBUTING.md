@@ -7,7 +7,7 @@ explain its effect on existing callers. Keep the design notes and compiled examp
 
 ## Build
 
-Use JDK 25 and `sbt 2.1.3`. Docker is only needed for the integration suites. On Windows with Docker in WSL,
+Use JDK 25 and `sbt 2.1.4`. Docker is only needed for the integration suites. On Windows with Docker in WSL,
 run the build from a Linux checkout in that distribution.
 
 - Compile with `sbt "Test/compile; examples/compile; it/Test/compile"`.

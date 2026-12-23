@@ -187,14 +187,14 @@ object Visits:
 `attemptAll`, `peekAll` and `awaitAll` take the checks as a collection, for a request whose limits are known only
 at run time. An empty collection is allowed.
 
-Three algorithms: a token bucket that refills continuously, a sliding window counter, and a fixed window for code
-that migrates from a counter with an expiry. [Limits and algorithms](docs/limits-and-algorithms.md) says how each
-one counts and how exact it is.
+Three algorithms: a token bucket that refills continuously, a sliding window counter, and a fixed window
+that starts over at every multiple of its period. [Limits and algorithms](docs/limits-and-algorithms.md) says how each
+one counts, how exact it is and how long a caller can wait.
 
 ## Count only failures
 
-Sign-in should count wrong passwords and forget them after a correct one. That is `peek` before the password is
-checked, `attempt` when it was wrong and `reset` when it was right:
+Sign-in should count wrong passwords and forget them after a correct one. That is `attempt` before the
+password is checked and `reset` when it was right:
 
 ```scala
 import scala.concurrent.duration.*
@@ -212,19 +212,18 @@ object SignIn:
 
   def verify(limiter: Limiter[IO], email: String, passwordMatches: IO[Boolean]): IO[Result] =
     val check = failures.forKey(email)
-    limiter.peek(check).flatMap {
+    limiter.attempt(check).flatMap {
       case no: Decision.Refused => IO.pure(Result.Limited(no))
       case _: Decision.Allowed  =>
         passwordMatches.flatMap {
           case true  => limiter.reset(check).as(Result.SignedIn)
-          case false =>
-            limiter.attempt(check).map {
-              case no: Decision.Refused => Result.Limited(no)
-              case _: Decision.Allowed  => Result.InvalidPassword
-            }
+          case false => IO.pure(Result.InvalidPassword)
         }
     }
 ```
+
+Charge first, even though the password may turn out to be right. `peek` reserves nothing: a hundred guesses that arrive
+together all pass it, and each of them gets its password checked.
 
 ## When the store is down
 
@@ -237,6 +236,10 @@ Each limit decides for itself:
 
 A timeout counts as a failure. The default is 250 ms for each command. The library never sends a failed command
 again on its own, because a command that timed out may have been applied.
+
+**A refusal during an outage can still spend quota.** A server that freezes and comes back runs the commands it had
+already received, and those callers were told `StoreUnavailable` long ago. A caller who was never let in can then find
+the quota spent. A server that was stopped has nothing left to run.
 
 ## HTTP
 

@@ -40,7 +40,8 @@ a limit is missing from the registration. Duration covers
 the entire store operation even when several checks share it. The adapter never uses keys or error text
 as labels.
 
-Operations are `attempt`, `peek` and `reset`. Filter for `operation="attempt"` and `outcome="allowed"`
+Operations are `attempt`, `peek` and `reset`. A reset is not a decision, so `limits_decisions` has only the
+first two. Filter for `operation="attempt"` and `outcome="allowed"`
 to count confirmed charges. A preview only moves the `peek` series. `await` can produce multiple attempts.
 An allowance produces an event per distinct name. A refusal only counts the blocker.
 The other outcomes are `refused`, `allowed_on_failure` and `refused_on_failure`.

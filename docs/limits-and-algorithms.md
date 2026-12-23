@@ -48,6 +48,10 @@ five previous requests contribute three units because the estimate rounds up. Th
 or undercount a burst. Its absolute error is at most the previous count. Use it when a smooth transition
 matters more than exact request timestamps. [Sign-in](getting-started.md) uses this policy.
 
+Windows are aligned to multiples of `per` since the Unix epoch. A caller who spends the whole quota at the
+start of a window waits longer than one period: until the next window begins and the previous count has faded
+enough for one more unit. The longest wait for a unit is about `per + per / max`.
+
 ## Fixed window
 
 `Limit.fixedWindow` resets at multiples of `per` since the Unix epoch. Bursts on either side of a boundary
@@ -75,6 +79,26 @@ object AccountWrites:
 Validate the batch size before constructing a check. All periods use whole milliseconds and must include at
 least one. The time to refill the entire bucket or clear both sliding windows must fit in `FiniteDuration`.
 Invalid limits, costs and configurations throw at construction.
+
+## Coming from a counter with an expiry
+
+A common hand-written limiter increments a key and gives it an expiry on the first hit. Its window starts with
+the caller's first request. No algorithm here does the same. Suppose five letters an hour are allowed and all
+five are sent together. The sixth has to wait:
+
+| Sent | Counter with an expiry | `fixedWindow` | `slidingWindow` | `tokenBucket`, refill 5 |
+| --- | --- | --- | --- | --- |
+| at the start of an hour | 60 min | 60 min | 72 min | 12 min |
+| 59 minutes into the hour | 60 min | 1 min | 13 min | 12 min |
+
+- `fixedWindow` never makes a caller wait longer than the period. It allows two quotas close together around
+  a boundary.
+- `slidingWindow` lets the previous window fade instead of dropping it at the boundary. In return it can hold
+  a caller for longer than the period.
+- `tokenBucket` gives units back one by one. A caller can spend almost two quotas within one period.
+
+A test that waits exactly one period and expects the quota back passes with `fixedWindow` and `tokenBucket`.
+Counters start from zero after a migration because the keys are different.
 
 ## Read a decision
 

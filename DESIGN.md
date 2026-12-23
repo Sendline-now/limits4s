@@ -6,7 +6,7 @@ A `Limit` describes a named policy. A `Check` binds it to a key and a positive c
 
 The store makes the decision for the whole vector. It returns one `Store.Result` per check, in order. A positive `retryAfter` means that check blocked the request. When any check blocks, all balances and recovery times reflect the state before the attempted debit. An allowed `attempt` reports the balance after the debit. `peek` tests the same costs and reports the current balance and time to full recovery before any debit. The longest retry wins, with input order breaking ties.
 
-For failure-only sign-in limits, peek before checking the password, charge a wrong password and reset on success. Concurrent sign-ins can pass the preview together. The debit itself is atomic.
+For failure-only sign-in limits, charge before checking the password and reset on success. Peeking first and charging a wrong password afterwards would let every concurrent guess pass the preview, so the number of passwords checked would depend on concurrency and not on the limit.
 
 ## Arithmetic and time
 
@@ -26,7 +26,7 @@ When the current count leaves room for the requested cost, solve for when the pr
 
 ## Fixed window
 
-The fixed counter uses the same epoch alignment. A counter is forgotten at the next boundary. A client can spend nearly twice the nominal quota in a short interval across a boundary. This algorithm supports migration from simple expiring counters.
+The fixed counter uses the same epoch alignment. A counter is forgotten at the next boundary. A client can spend nearly twice the nominal quota in a short interval across a boundary. A hand-written counter with an expiry starts its window at the first hit, so the two release a caller at different times.
 
 ## In-memory ownership
 
@@ -44,7 +44,7 @@ The application retains its connection. Lettuce accepts UTF-8 string commands di
 
 One `EVALSHA` reads all keys before writing. A cache miss permits one `EVAL`, since the missing script has made no changes. Other errors are final. The default clock is server `TIME`. Both target servers replicate the resulting writes. Successful writes expire after the full recovery interval. For an injected clock, real expiry has a one-day minimum so that a paused test clock can exercise millisecond boundaries. Use server time in production.
 
-Each client applies a 250 ms default timeout per command. A cache miss can therefore use two timeouts. Lettuce uses `orTimeout` on each future and the ZIO client uses `timeoutFail`. A timeout can leave the outcome of a write unknown. Replaying that write could count a request twice. A client may have its own reconnect and replay policy, which remains under the application's control.
+Each client applies a 250 ms default timeout per command. A cache miss can therefore use two timeouts. Lettuce uses `orTimeout` on each future and the ZIO client uses `timeoutFail`. A timeout can leave the outcome of a write unknown. A frozen server applies the commands it had received when it resumes, so a check reported as `StoreUnavailable` can still be charged, at the time of the resumption. Replaying a write that timed out could count a request twice. A client may have its own reconnect and replay policy, which remains under the application's control.
 
 ## Store failures
 
@@ -74,7 +74,7 @@ Every event identifies an attempt, a peek or a reset. Waiting produces one attem
 
 ## Metrics
 
-The metrics adapter takes the limits at registration. Their names bound the label values, and the operation label separates peeks from charges. A limit that was not registered is counted under the single value `unregistered`, so the label stays bounded and a forgotten registration stays visible. The duration histogram records one observation per store operation even when several limits shared it. Keys and exception text are never labels.
+The metrics adapter takes the limits at registration. Their names bound the label values, and the operation label separates peeks from charges. A limit that was not registered is counted under the single value `unregistered`, so the label stays bounded and a forgotten registration stays visible. The duration histogram records one observation per store operation even when several limits shared it. Keys and exception text are never labels. A reset yields no decision, so the decision counter has no series for it.
 
 ## Limitations
 

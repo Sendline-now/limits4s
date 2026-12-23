@@ -158,6 +158,13 @@ object CustomClient:
 
 Use server time in production. The script reads `TIME` and sets an expiry on successful writes.
 When tests inject a clock, physical expiry still uses real time and has a one-day minimum.
+
+A timeout ends the wait in the application and does not take back the command. A server that freezes, or a
+network that stalls, can deliver and run it later. Its charge then counts from that later moment, whatever the
+caller was told: with `OnStoreFailure.Refuse` a caller who was refused ten times during a freeze can come back to
+an empty quota, and with `Allow` every request that went through is counted afterwards. Commands a stopped server
+never received are not charged, unless your client replays them after reconnecting. `reset` clears such a counter.
+
 A standalone primary can run the entire check in one script. For a cluster, **all keys in one call must share
 a slot**. A common hash tag such as `{accounts}` in the prefix can achieve this. It also sends that traffic to
 one slot. There is no cross-slot partitioning or failover guarantee.

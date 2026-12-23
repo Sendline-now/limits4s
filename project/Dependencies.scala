@@ -20,6 +20,7 @@ object Dependencies {
     val metrics4s = "2.1.2"
 
     val netty      = "4.1.142.Final"
+    val reactor    = "3.8.10"
     val lettuce    = "6.8.2.RELEASE"
     val zioRedis   = "1.3.3"
     val redis4cats = "2.0.6"
@@ -28,8 +29,9 @@ object Dependencies {
   }
 
   object Lettuce {
-    val core  = "io.lettuce" % "lettuce-core" % Versions.lettuce
-    val netty = Seq("netty-common", "netty-handler", "netty-transport", "netty-resolver-dns").map("io.netty" % _ % Versions.netty)
+    val core    = "io.lettuce"        % "lettuce-core" % Versions.lettuce
+    val netty   = Seq("netty-common", "netty-handler", "netty-transport", "netty-resolver-dns").map("io.netty" % _ % Versions.netty)
+    val reactor = "io.projectreactor" % "reactor-core" % Versions.reactor
   }
 
   object Cats {
@@ -53,6 +55,7 @@ object Dependencies {
 
   object Tapir {
     val server       = "com.softwaremill.sttp.tapir" %% "tapir-server"        % Versions.tapir
+    val circe        = "com.softwaremill.sttp.tapir" %% "tapir-json-circe"    % Versions.tapir
     val http4sServer = "com.softwaremill.sttp.tapir" %% "tapir-http4s-server" % Versions.tapir % Test
   }
 
