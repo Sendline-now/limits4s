@@ -19,7 +19,7 @@ The server tests run on Java 25. The store module tests on Java 17 exercise conf
 
 | Module | Version in this build |
 | --- | --- |
-| `limits4s-cats` | `cats-effect-kernel` 3.7.1 |
+| `limits4s-cats` | `cats-effect-kernel` 3.7.2 |
 | `limits4s-zio` | `zio` 2.1.28 |
 | `limits4s-kyo` | `kyo-core` 1.0.0-RC7 |
 | `limits4s-rapid` | `rapid-core` 2.10.0 |
