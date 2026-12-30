@@ -21,8 +21,12 @@ final class StepsSpec extends AnyWordSpec, Matchers:
         "refill"   -> (() => Limit.tokenBucket("t", 1, -1, 1.second)),
         "per"      -> (() => Limit.tokenBucket("t", 3, 1, 100000.days)),
         "per"      -> (() => Limit.fixedWindow("f", 1, 999.micros)),
+        "per"      -> (() => Limit.fixedWindow("f", 1, 1500.micros)),
+        "per"      -> (() => Limit.tokenBucket("t", 1, 1, 1.second / 3)),
         "max"      -> (() => Limit.slidingWindow("s", -1, 1.second)),
         "max"      -> (() => Limit.fixedWindow("f", 0, 1.second)),
+        "max"      -> (() => Limit.firstHitWindow("h", 0, 1.second)),
+        "per"      -> (() => Limit.firstHitWindow("h", 1, 999.micros)),
         "cost"     -> (() => valid.forKey("k", 0)),
         "cost"     -> (() => valid.forKey("k", -1)),
         "cost"     -> (() => valid.forKey("k", 4)),
@@ -35,9 +39,14 @@ final class StepsSpec extends AnyWordSpec, Matchers:
     }
   }
 
-  "All three step functions" should {
+  "Every step function" should {
     "refuse one millisecond before the first possible retry and admit at the reported time" in {
-      val limits = List(Limit.fixedWindow("fixed", 7, 37.millis), Limit.slidingWindow("sliding", 7, 37.millis), Limit.tokenBucket("tokens", 7, 3, 37.millis))
+      val limits = List(
+        Limit.fixedWindow("fixed", 7, 37.millis),
+        Limit.slidingWindow("sliding", 7, 37.millis),
+        Limit.tokenBucket("tokens", 7, 3, 37.millis),
+        Limit.firstHitWindow("first", 7, 37.millis)
+      )
       for
         limit   <- limits
         initial <- 1 to 7
@@ -83,18 +92,30 @@ final class StepsSpec extends AnyWordSpec, Matchers:
       val fixed                                       = Limit.fixedWindow("fixed", 5, 1.hour)
       val sliding                                     = Limit.slidingWindow("sliding", 5, 1.hour)
       val tokens                                      = Limit.tokenBucket("tokens", 5, 5, 1.hour)
+      val first                                       = Limit.firstHitWindow("first", 5, 1.hour)
       def wait(limit: Limit, spentAt: FiniteDuration) =
         val now = spentAt.toMillis
         Steps(Some(Steps(None, now, limit.forKey("k", 5)).next), now, limit.forKey("k")).before.retryAfter
-      List(fixed, sliding, tokens).map(wait(_, Duration.Zero)) shouldBe List(60.minutes, 72.minutes, 12.minutes)
-      List(fixed, sliding, tokens).map(wait(_, 59.minutes)) shouldBe List(1.minute, 13.minutes, 12.minutes)
+      List(first, fixed, sliding, tokens).map(wait(_, Duration.Zero)) shouldBe List(60.minutes, 60.minutes, 72.minutes, 12.minutes)
+      List(first, fixed, sliding, tokens).map(wait(_, 59.minutes)) shouldBe List(60.minutes, 1.minute, 13.minutes, 12.minutes)
     }
 
-    "forget the old shape when a limit changes algorithm or parameters" in {
-      val old    = Steps(None, 0, Limit.fixedWindow("name", 1, 1.day).forKey("k")).next
-      val limits = List(Limit.fixedWindow("name", 2, 1.day), Limit.slidingWindow("name", 2, 1.day), Limit.tokenBucket("name", 2, 1, 1.day))
-      limits.foreach { limit =>
-        Steps(Some(old), 1, limit.forKey("k")).before.remaining shouldBe 2
+    "keep what was spent when only the quota changes, in either direction" in {
+      val families = List[Int => Limit](
+        Limit.fixedWindow("f", _, 1.day),
+        Limit.slidingWindow("s", _, 1.day),
+        Limit.firstHitWindow("h", _, 1.day),
+        Limit.tokenBucket("t", _, 1, 1.day),
+      )
+      families.foreach { limit =>
+        val five              = Some(Steps(None, 0, limit(5).forKey("k", 4)).next)
+        def after(quota: Int) = Steps(five, 0, limit(quota).forKey("k")).before
+        List(10, 5, 4, 2).map(after(_).remaining) shouldBe List(6, 1, 0, 0)
+        val short             = after(2)
+        short.retryAfter should be > Duration.Zero
+        short.retryAfter should be <= short.resetAfter
+        Steps(five, short.retryAfter.toMillis - 1, limit(2).forKey("k")).before.retryAfter shouldBe 1.millis
+        Steps(five, short.retryAfter.toMillis, limit(2).forKey("k")).before.remaining should be >= 1
       }
     }
   }

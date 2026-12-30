@@ -5,7 +5,7 @@
 ## Create one limiter
 
 In a project with `cats-effect` and `Scala 3.9`, add
-`libraryDependencies += "now.sendline" %% "limits4s-cats" % "0.1.0"`.
+`libraryDependencies += "now.sendline" %% "limits4s-cats" % "1.0.0"`.
 The runtime import supplies `Effect[IO]` when you construct a limiter.
 
 ```scala
@@ -73,8 +73,9 @@ All balances and recovery times are then `None` in either decision.
 The default retry hint is one second. The configuration above changes it to five seconds for a closed outage.
 The hint is independent of client timeouts.
 
-A refusal with `StoreUnavailable` says that the store did not answer in time, not that nothing was charged.
-A server that [freezes and comes back](stores.md#operating-valkey-and-redis) still runs the commands it had received.
+A refusal with `StoreUnavailable` is not charged later, even when the server
+[freezes and comes back](stores.md#a-server-that-freezes) with the command in its queue. The exception is a command
+that ran in time while its reply was lost.
 
 A failed `reset` fails the effect because the counter may still exist.
 Decide how your sign-in flow handles that failure.

@@ -7,16 +7,25 @@ enum Algorithm:
   case TokenBucket(capacity: Int, refill: Int, per: FiniteDuration)
   case SlidingWindow(max: Int, per: FiniteDuration)
   case FixedWindow(max: Int, per: FiniteDuration)
+  case FirstHitWindow(max: Int, per: FiniteDuration)
 
   def quota: Int = this match
     case TokenBucket(capacity, _, _) => capacity
     case SlidingWindow(max, _)       => max
     case FixedWindow(max, _)         => max
+    case FirstHitWindow(max, _)      => max
 
   def period: FiniteDuration = this match
     case TokenBucket(_, _, per) => per
     case SlidingWindow(_, per)  => per
     case FixedWindow(_, per)    => per
+    case FirstHitWindow(_, per) => per
+
+  private[limits4s] def counter: String = this match
+    case TokenBucket(_, refill, per) => s"t$refill/${per.toMillis}"
+    case SlidingWindow(_, per)       => s"s${per.toMillis}"
+    case FixedWindow(_, per)         => s"f${per.toMillis}"
+    case FirstHitWindow(_, per)      => s"h${per.toMillis}"
 
 enum OnStoreFailure:
   case Allow, Refuse
@@ -38,7 +47,7 @@ object Limit:
   def apply(name: String, algorithm: Algorithm): Limit =
     require(name.matches("[a-zA-Z0-9._-]{1,128}"), "name must contain 1 to 128 ASCII letters, digits, dots, underscores or hyphens")
     val period     = algorithm.period.toMillis
-    require(period > 0, "per must be at least one millisecond")
+    require(period > 0 && algorithm.period == period.millis, "per must be a whole number of milliseconds, at least one")
     val normalized = algorithm match
       case Algorithm.TokenBucket(capacity, refill, _) =>
         require(capacity > 0, "capacity must be positive")
@@ -52,13 +61,17 @@ object Limit:
       case Algorithm.FixedWindow(max, _)              =>
         require(max > 0, "max must be positive")
         Algorithm.FixedWindow(max, period.millis)
+      case Algorithm.FirstHitWindow(max, _)           =>
+        require(max > 0, "max must be positive")
+        Algorithm.FirstHitWindow(max, period.millis)
     new Limit(name, normalized, OnStoreFailure.Allow)
 
   def tokenBucket(name: String, capacity: Int, refill: Int, per: FiniteDuration): Limit =
     apply(name, Algorithm.TokenBucket(capacity, refill, per))
 
-  def slidingWindow(name: String, max: Int, per: FiniteDuration): Limit = apply(name, Algorithm.SlidingWindow(max, per))
-  def fixedWindow(name: String, max: Int, per: FiniteDuration): Limit   = apply(name, Algorithm.FixedWindow(max, per))
+  def slidingWindow(name: String, max: Int, per: FiniteDuration): Limit  = apply(name, Algorithm.SlidingWindow(max, per))
+  def fixedWindow(name: String, max: Int, per: FiniteDuration): Limit    = apply(name, Algorithm.FixedWindow(max, per))
+  def firstHitWindow(name: String, max: Int, per: FiniteDuration): Limit = apply(name, Algorithm.FirstHitWindow(max, per))
 
 final class Check private (val limit: Limit, val key: String, val cost: Int):
   override def equals(other: Any): Boolean = other.asMatchable match

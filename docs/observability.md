@@ -35,6 +35,10 @@ object Monitoring:
 | `limits_store_errors` | `limit`, `operation` | One error for each affected name |
 | `limits_store_duration_seconds` | `operation` | One duration per store call, including failures |
 
+While a limiter [leaves its store alone](stores.md#a-store-that-keeps-timing-out), the store is not called, so there is no
+error and no duration to record. The decisions are still counted, as `allowed_on_failure` or `refused_on_failure`. Build
+an alert for an outage on these outcomes, not on the rate of `limits_store_errors`.
+
 The names of the limits you pass become the values of the `limit` label. A limit that was not passed is
 counted under `limit="unregistered"` by both counters, whatever its name. A series with that value means
 a limit is missing from the registration. Duration covers
@@ -46,6 +50,27 @@ first two. Filter for `operation="attempt"` and `outcome="allowed"`
 to count confirmed charges. A preview only moves the `peek` series. `await` can produce multiple attempts.
 An allowance produces an event per distinct name. A refusal only counts the blocker.
 The other outcomes are `refused`, `allowed_on_failure` and `refused_on_failure`.
+
+`LimitMetricDefinitions(limits)` gives the three definitions, `decisions`, `errors` and `duration`, and all of them as a
+list in `all`. Use them for a table of metrics, for alerts or for panels of your own.
+
+## Put them on a dashboard
+
+`limits4s-metrics4s-grafana` has the panels for `metrics4s-grafana`: which limits refuse, how much each one allows, what
+was decided without the store, store failures and the time a call takes. Add the rows to the dashboard of your service:
+
+```scala
+import metrics4s.grafana.{Dashboard, ServiceFilter}
+
+import limits4s.grafana.LimitDashboard
+
+object ServiceDashboard:
+  val dashboard: Dashboard =
+    Dashboard("shop-api", "Shop API", "shop", ServiceFilter.regex("shop-api.*"))(LimitDashboard.rows*)
+```
+
+`LimitDashboard.dashboard` is a complete dashboard with the same rows and three totals at the top. Previews
+are left out of the allowed and refused panels.
 
 ## Use a custom observer
 

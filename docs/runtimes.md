@@ -51,6 +51,7 @@ object ZioLettuce:
 ## Kyo
 
 `limits4s-kyo` uses `KIO[A]`, an alias for `A < (Async & Abort[Throwable])`. Use Java 25.
+Both libraries have a `Check`. Next to `import kyo.*`, add `import limits4s.Check` if you name the type.
 
 ```scala
 import scala.concurrent.duration.*
@@ -71,7 +72,8 @@ object KyoLettuce:
 
 ## rapid
 
-`limits4s-rapid` uses `rapid.Task`. Use Java 21 or later.
+`limits4s-rapid` uses `rapid.Task`. It runs on Java 17, but there the reply of a slow store can be noticed up to 50 ms
+late. Java 21 has no such delay.
 
 ```scala
 import scala.concurrent.duration.*
@@ -90,8 +92,16 @@ object RapidLettuce:
     Limiter(LettuceStore[Task](commands, config))
 ```
 
+## Write code for any runtime
+
+`limits4s.Effect` is another name for `bridge4s.AsyncEffect`. A library of your own can take `F[*]: Effect` and leave
+the runtime to its users. The instances in the `limits4s` modules are those of `bridge4s`.
+
+To change one operation, for example `sleep` in a test, extend `bridge4s.DelegatingEffect`.
+
 ## Errors and cancellation
 
 The instances preserve the cause of a failed future. A timed-out future produces a timeout error.
-The limiter applies its failure policy to store errors. Canceling a fiber during a call produces no
+The limiter applies its failure policy to store errors. A defect in ZIO, such as `ZIO.die` or an exception thrown
+inside `map`, is not a store error: a store of your own that dies fails the check under either policy. Canceling a fiber during a call produces no
 fallback decision. A command that already reached the server may still complete.

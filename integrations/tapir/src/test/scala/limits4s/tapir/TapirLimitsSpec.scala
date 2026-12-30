@@ -24,7 +24,7 @@ final class TapirLimitsSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
   private def headers(response: Response[IO]): Map[String, String] =
     response.headers.headers.map(h => h.name.toString.toLowerCase(java.util.Locale.ROOT) -> h.value).toMap
 
-  private def app(limiter: Limiter[IO], calls: Ref[IO, Int], style: HeaderStyle, custom: Boolean = false): HttpApp[IO] =
+  private def app(limiter: Limiter[IO], calls: Ref[IO, Int], style: HeaderStyle, custom: Boolean = false, charged: Check = check): HttpApp[IO] =
     val events      = endpoint.get.in("events").name("events").out(stringBody)
     val free        = endpoint.get.in("free").out(stringBody)
     def respond     = calls.update(_ + 1).as("ok")
@@ -37,7 +37,7 @@ final class TapirLimitsSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
         )
       else
         TapirLimits(limiter, style) { (req, matched) =>
-          if matched.info.name.contains("events") && req.pathSegments == List("events") then List(check) else Nil
+          if matched.info.name.contains("events") && req.pathSegments == List("events") then List(charged) else Nil
         }
     val options     = Http4sServerOptions.customiseInterceptors[IO].options.appendInterceptor(interceptor)
     Http4sServerInterpreter[IO](options).toRoutes(endpoints).orNotFound
@@ -80,6 +80,23 @@ final class TapirLimitsSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
           response.status shouldBe Status.Ok
           headers(response).keys.exists(k => k.startsWith("ratelimit") || k == "retry-after") shouldBe false
       }
+    }
+
+    "answer 503 with the retry hint when a closed limit meets an unavailable store" in {
+      val store  = new FaultyStore(Store.inMemory[IO]())
+      val closed = check.limit.onStoreFailure(OnStoreFailure.Refuse).forKey("account")
+      store.fail(new IllegalStateException("offline"))
+      for
+        calls    <- Ref.of[IO, Int](0)
+        response <- app(Limiter(store), calls, HeaderStyle.Legacy, charged = closed)(request)
+        body     <- response.as[String]
+        count    <- calls.get
+      yield
+        count shouldBe 0
+        response.status shouldBe Status.ServiceUnavailable
+        body shouldBe "Service unavailable"
+        headers(response)("retry-after") shouldBe "1"
+        headers(response).keys.exists(_.startsWith("ratelimit")) shouldBe false
     }
 
     "keep the application's refusal status, body and extra headers" in {

@@ -51,7 +51,7 @@ final class ZioRedisSpec extends AsyncWordSpec, AsyncIOSpec, Matchers, ServiceSu
         second    <- limiter.attempt(check)
         results   <- ZIO.foreachPar(1 to 200)(_ => limiter.attempt(check)).withParallelism(16)
         _         <- limiter.reset(check)
-        remaining <- redis.exists("limits4s:race:one")
+        remaining <- redis.exists("limits4s:race:f60000:one")
       yield
         first.states.head.remaining shouldBe Some(29)
         second.states.head.remaining shouldBe Some(28)
@@ -70,16 +70,20 @@ final class ZioRedisSpec extends AsyncWordSpec, AsyncIOSpec, Matchers, ServiceSu
           val open    = check.forKey("k")
           val closed  = check.onStoreFailure(OnStoreFailure.Refuse).forKey("other")
           val limiter = Limiter(ZioRedisStore(redis, ZioRedisConfig.default.withTimeout(100.millis)))
+          val before  = check.forKey("before")
           Servers.connect(server).use { conn =>
-            IO.blocking(conn.sync().clientPause(1500L)) *> Servers.run {
+            Servers.run(limiter.attempt(before)) *> IO.blocking(conn.sync().clientPause(1500L)) *> Servers.run {
               for
                 one  <- limiter.attempt(open)
                 two  <- limiter.attempt(closed)
                 both <- limiter.attempt(open, closed)
+                _    <- ZIO.sleep(zio.Duration.fromMillis(2000))
+                late <- limiter.peek(open, closed)
               yield
                 one shouldBe Decision.Allowed(one.states, true)
-                two shouldBe Decision.Refused(two.states, closed.limit, 1.second, RefusalReason.StoreUnavailable)
-                both shouldBe Decision.Refused(both.states, closed.limit, 1.second, RefusalReason.StoreUnavailable)
+                two shouldBe Decision.Refused(two.states, two.states.find(_.limit == closed.limit).get, 1.second, RefusalReason.StoreUnavailable)
+                both shouldBe Decision.Refused(both.states, both.states.find(_.limit == closed.limit).get, 1.second, RefusalReason.StoreUnavailable)
+                late.states.map(_.remaining) shouldBe Vector(Some(1), Some(1))
             }
           }
         }
@@ -101,7 +105,7 @@ final class ZioRedisSpec extends AsyncWordSpec, AsyncIOSpec, Matchers, ServiceSu
         Servers.run {
           for
             first   <- limiter.attempt(check)
-            count   <- redis.del("limits4s:binary:ключ")
+            count   <- redis.del("limits4s:binary:f3600000:ключ")
             blocked <- limiter.attempt(check)
             _       <- limiter.reset(check)
             last    <- limiter.attempt(check)

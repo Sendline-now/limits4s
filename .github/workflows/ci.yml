@@ -63,7 +63,7 @@ jobs:
         include:
           - java: "17"
             probe: core
-            tasks: "core/testOnly *; lettuce/testOnly *; zioRedis/testOnly *; tapir/testOnly *; http4s/testOnly *; metrics4s/testOnly *; testkit/testOnly *; cats/testOnly *; zio/testOnly *"
+            tasks: "core/testOnly *; lettuce/testOnly *; zioRedis/testOnly *; tapir/testOnly *; http4s/testOnly *; sttp/testOnly *; metrics4s/testOnly *; grafana/testOnly *; testkit/testOnly *; cats/testOnly *; zio/testOnly *; rapid/testOnly *"
           - java: "21"
             probe: rapid
             tasks: "rapid/testOnly *"

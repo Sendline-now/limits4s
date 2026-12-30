@@ -68,6 +68,13 @@ local function window(sliding, now, last, current, previous, quota, per, cost)
   return remaining, reset, retry, current + cost, previous, full
 end
 
+local function opened(now, start, count, quota, per, cost)
+  if now - start >= per then start, count = now, 0 end
+  local left = start + per - now
+  local remaining = quota - count
+  return remaining, count > 0 and left or 0, remaining < cost and left or 0, count + cost, 0, left, start
+end
+
 local now = tonumber(ARGV[1])
 local ttlFloor = 1
 if not now then
@@ -77,6 +84,9 @@ else
   ttlFloor = 86400000
 end
 
+local deadline = tonumber(ARGV[3])
+if deadline > 0 and now > deadline then return {now} end
+
 local function delay(n, offset)
   if n == 0 then return 0 end
   return min(n + offset, 9223372036854)
@@ -84,36 +94,34 @@ end
 
 local allowed, rows = true, {}
 for i, key in ipairs(KEYS) do
-  local base = (i - 1) * 5 + 3
+  local base = (i - 1) * 5 + 4
   local kind = ARGV[base]
   local quota, refill, per, cost = tonumber(ARGV[base + 1]), tonumber(ARGV[base + 2]), tonumber(ARGV[base + 3]), tonumber(ARGV[base + 4])
-  local signature = table.concat(ARGV, ":", base, base + 3)
   local value = redis.call("GET", key)
   local last, x, y = now, 0, 0
   if value then
-    local tag, stamp, first, second = string.match(value, "^([^|]+)|(%d+)|(%d+)|(%d+)$")
-    if not tag then return redis.error_reply("invalid limit state") end
-    if tag == signature then
-      last, x, y = tonumber(stamp), tonumber(first), tonumber(second)
-    end
+    local stamp, first, second = string.match(value, "^(%d+)|(%d+)|(%d+)$")
+    if stamp then last, x, y = tonumber(stamp), tonumber(first), tonumber(second) end
   end
   local time = max(now, last)
-  local remaining, reset, retry, a, b, full
+  local remaining, reset, retry, a, b, full, start
   if kind == "t" then
     remaining, reset, retry, a, b, full = bucket(time - last, x, y, quota, refill, per, cost)
+  elseif kind == "h" then
+    remaining, reset, retry, a, b, full, start = opened(time, last, x, quota, per, cost)
   else
     remaining, reset, retry, a, b, full = window(kind == "s", time, last, x, y, quota, per, cost)
   end
   if retry > 0 then allowed = false end
   rows[i] = {
-    remaining = remaining, cost = cost, retry = delay(retry, time - now),
+    remaining = max(0, remaining), cost = cost, retry = delay(retry, time - now),
     reset = delay(reset, time - now), full = delay(full, time - now),
-    state = table.concat({signature, integer(time), integer(a), integer(b)}, "|")
+    state = table.concat({integer(start or time), integer(a), integer(b)}, "|")
   }
 end
 
 local charge = allowed and ARGV[2] == "1"
-local output = {}
+local output = {now}
 for i, row in ipairs(rows) do
   if charge then
     redis.call("SET", KEYS[i], row.state, "PX", integer(max(ttlFloor, row.full)))

@@ -1,5 +1,6 @@
 package limits4s.testkit
 
+import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 import java.util.concurrent.{CompletableFuture, CompletionException, ExecutionException, TimeUnit, TimeoutException}
 
 import scala.concurrent.Future
@@ -8,23 +9,38 @@ import scala.concurrent.duration.*
 import org.scalatest.wordspec.AsyncWordSpec
 import org.scalatest.matchers.should.Matchers
 
+import bridge4s.DelegatingEffect
+
 import limits4s.*
 
 abstract class RuntimeBehavior[F[*]](using runtime: Effect[F]) extends AsyncWordSpec, Matchers:
   protected def execute[A](value: F[A]): Future[A]
   protected def cancel(value: F[Decision], started: F[Unit]): F[Unit]
 
-  private def withSleep(pause: FiniteDuration => F[Unit]): Effect[F] = new Effect[F]:
-    export runtime.{sleep as _, monotonic as _, *}
-    def sleep(duration: FiniteDuration): F[Unit] = pause(duration)
-    override def monotonic: F[FiniteDuration]    = runtime.pure(Duration.Zero)
+  private def withSleep(pause: FiniteDuration => F[Unit]): Effect[F] = new DelegatingEffect[F](runtime):
+    override def sleep(duration: FiniteDuration): F[Unit] = pause(duration)
+    override def monotonic: F[FiniteDuration]             = runtime.pure(Duration.Zero)
+
+  private def counting(store: Store[F], calls: AtomicInteger): Store[F] = new Store[F]:
+    def evaluate(prefix: String, checks: Vector[Check], consume: Boolean): F[Vector[Store.Result]] =
+      runtime.suspend { calls.incrementAndGet(); store.evaluate(prefix, checks, consume) }
+    def reset(prefix: String, check: Check): F[Unit]                                               =
+      runtime.suspend { calls.incrementAndGet(); store.reset(prefix, check) }
+
+  private def at(time: AtomicReference[FiniteDuration]): Effect[F] = new DelegatingEffect[F](runtime):
+    override def monotonic: F[FiniteDuration] = runtime.delay(time.get())
+
+  private def repeat(times: Int)(call: => F[Decision]): Future[List[Decision]] =
+    List.fill(times)(()).foldLeft(Future.successful(List.empty[Decision])) { (previous, _) =>
+      previous.flatMap(done => execute(call).map(done :+ _))
+    }
 
   private def allowed(decision: Decision): Boolean = decision match
     case Decision.Allowed(_, false) => true
     case _                          => false
 
   private def refused(decision: Decision, limit: Limit): Boolean = decision match
-    case Decision.Refused(_, blocker, retry, RefusalReason.OverLimit) => blocker == limit && retry > Duration.Zero
+    case Decision.Refused(_, blocker, retry, RefusalReason.OverLimit) => blocker.limit == limit && retry > Duration.Zero
     case _                                                            => false
 
   "A limiter" should {
@@ -160,13 +176,97 @@ abstract class RuntimeBehavior[F[*]](using runtime: Effect[F]) extends AsyncWord
         timeout shouldBe a[TimeoutException]
     }
 
+    "leave a store alone after three timeouts in a row, try it once per pause and use it again when it answers" in {
+      val time    = AtomicReference[FiniteDuration](1.hour)
+      val calls   = AtomicInteger()
+      val events  = new java.util.concurrent.ConcurrentLinkedQueue[LimiterEvent]()
+      val faulty  = FaultyStore(Store.inMemory[F](ManualClock()))
+      val config  = LimiterConfig.default[F].withTimeoutPause(2.seconds).withObserver(LimiterObserver[F](event => runtime.delay(events.add(event): Unit)))
+      val limiter = Limiter(counting(faulty, calls), config)(using at(time))
+      val open    = Limit.fixedWindow("open", 5, 1.minute).forKey("k")
+      val closed  = Limit.fixedWindow("closed", 5, 1.minute).onStoreFailure(OnStoreFailure.Refuse).forKey("k")
+      faulty.stall(2.millis)
+      for
+        _       <- repeat(3)(limiter.attempt(open))
+        _        = calls.get shouldBe 3
+        _       <- execute(limiter.attempt(open))
+        _        = calls.get shouldBe 4
+        paused  <- repeat(5)(limiter.attempt(open))
+        refused <- execute(limiter.attempt(open, closed))
+        _        = calls.get shouldBe 4
+        _        = time.set(1.hour + 2.seconds)
+        _       <- repeat(5)(limiter.attempt(open))
+        _        = calls.get shouldBe 5
+        _        = faulty.recover()
+        still   <- execute(limiter.attempt(open))
+        _        = time.set(1.hour + 4.seconds)
+        back    <- repeat(3)(limiter.attempt(open))
+      yield
+        paused.foreach(_ should matchPattern { case Decision.Allowed(_, true) => })
+        refused should matchPattern { case Decision.Refused(_, _, _, RefusalReason.StoreUnavailable) => }
+        still should matchPattern { case Decision.Allowed(_, true) => }
+        back.map(_.states.head.remaining) shouldBe List(Some(4), Some(3), Some(2))
+        calls.get shouldBe 8
+        events.toArray.count { case _: LimiterEvent.StoreError => true; case _ => false } shouldBe 5
+        events.toArray.count { case _: LimiterEvent.StoreDuration => true; case _ => false } shouldBe 8
+    }
+
+    "keep asking a store that fails at once, one that times out now and then, and any store when the pause is off" in {
+      val time                                                    = AtomicReference[FiniteDuration](1.hour)
+      val check                                                   = Limit.fixedWindow("open", 100, 1.minute).forKey("k")
+      def setup(config: LimiterConfig[F] = LimiterConfig.default) =
+        val calls  = AtomicInteger()
+        val faulty = FaultyStore(Store.inMemory[F](ManualClock()))
+        (faulty, calls, Limiter(counting(faulty, calls), config)(using at(time)))
+      val (broken, brokenCalls, onBroken)                         = setup()
+      val (shaky, shakyCalls, onShaky)                            = setup()
+      val (frozen, frozenCalls, onFrozen)                         = setup(LimiterConfig.default[F].withTimeoutPause(Duration.Zero))
+      broken.fail(IllegalStateException("no permission"))
+      frozen.stall(2.millis)
+      def twoTimeoutsAndAnAnswer: Future[Decision]                =
+        shaky.stall(2.millis)
+        repeat(2)(onShaky.attempt(check)).flatMap { _ =>
+          shaky.recover()
+          execute(onShaky.attempt(check))
+        }
+      for
+        _       <- repeat(10)(onBroken.attempt(check))
+        _       <- repeat(10)(onFrozen.attempt(check))
+        _       <- twoTimeoutsAndAnAnswer
+        _       <- twoTimeoutsAndAnAnswer
+        settled <- twoTimeoutsAndAnAnswer
+      yield
+        brokenCalls.get shouldBe 10
+        frozenCalls.get shouldBe 10
+        shakyCalls.get shouldBe 9
+        allowed(settled) shouldBe true
+    }
+
+    "send a reset during a pause and end the pause when it succeeds" in {
+      val calls   = AtomicInteger()
+      val faulty  = FaultyStore(Store.inMemory[F](ManualClock()))
+      val limiter = Limiter(counting(faulty, calls))(using at(AtomicReference(1.hour)))
+      val check   = Limit.fixedWindow("open", 5, 1.minute).forKey("k")
+      faulty.stall(2.millis)
+      for
+        _      <- repeat(6)(limiter.attempt(check))
+        _       = calls.get shouldBe 4
+        failed <- execute(limiter.reset(check)).failed
+        _       = faulty.recover()
+        _      <- execute(limiter.reset(check))
+        back   <- execute(limiter.attempt(check))
+      yield
+        failed shouldBe a[TimeoutException]
+        allowed(back) shouldBe true
+        calls.get shouldBe 7
+    }
+
     "report no decision or store failure when canceled during a stalled call" in {
       val started  = CompletableFuture[Unit]()
       val events   = new java.util.concurrent.ConcurrentLinkedQueue[LimiterEvent]()
       val returned = new java.util.concurrent.atomic.AtomicBoolean()
-      val tracked  = new Effect[F]:
-        export runtime.{fromCompletableFuture as _, monotonic as _, *}
-        def fromCompletableFuture[A](future: => CompletableFuture[A]): F[A] = runtime.fromCompletableFuture {
+      val tracked  = new DelegatingEffect[F](runtime):
+        override def fromCompletableFuture[A](future: => CompletableFuture[A]): F[A] = runtime.fromCompletableFuture {
           val pending = future
           started.complete(()): Unit
           pending
@@ -242,7 +342,7 @@ abstract class RuntimeBehavior[F[*]](using runtime: Effect[F]) extends AsyncWord
       yield
         value shouldBe 42
         events.element() shouldBe a[TimeoutException]
-        decision shouldBe Decision.Refused(decision.states, check.limit, 7.seconds, RefusalReason.StoreUnavailable)
+        decision shouldBe Decision.Refused(decision.states, decision.states.head, 7.seconds, RefusalReason.StoreUnavailable)
     }
   }
 end RuntimeBehavior

@@ -32,7 +32,7 @@ final class Redis4CatsSuite extends AsyncWordSpec, AsyncIOSpec, Matchers, Servic
           store     = LettuceStore[IO](commands, LettuceConfig.default.withClock(clock))
           failures <- new StoreConformance(store, clock).run
           _        <- Limiter(store).attempt(check)
-          key      <- redis.get("limits4s:letters:a")
+          key      <- redis.get("limits4s:letters:f3600000:a")
           _        <- redis.set("probe", "after")
           after    <- redis.get("probe")
         yield

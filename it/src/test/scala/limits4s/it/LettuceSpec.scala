@@ -1,7 +1,7 @@
 package limits4s.it
 
 import java.util.concurrent.TimeoutException
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 
 import scala.concurrent.duration.*
 
@@ -38,16 +38,16 @@ final class LettuceSpec extends AsyncWordSpec, AsyncIOSpec, Matchers, ServiceSui
     val config  = LettuceConfig.default.withKeyEncoding(KeyEncoding.Sha256)
     val limiter = Limiter(LettuceStore[IO](conn.async(), config), LimiterConfig.default[IO].withKeyPrefix("server"))
     val check   = Limit.tokenBucket("requests", 1, 1, 1.minute).forKey("private@example.org")
-    val key     = s"server:requests:${KeyEncoding.Sha256.encode(check.key)}"
+    val key     = s"server:requests:t1/60000:${KeyEncoding.Sha256.encode(check.key)}"
     for
       first  <- limiter.attempt(check)
       denied <- limiter.attempt(check)
       ttl    <- IO.blocking(conn.sync().pttl(key))
-      plain  <- IO.blocking(conn.sync().exists(s"server:requests:${check.key}"))
+      plain  <- IO.blocking(conn.sync().exists(s"server:requests:t1/60000:${check.key}"))
       _      <- limiter.reset(check)
       exists <- IO.blocking(conn.sync().exists(key))
     yield
-      first shouldBe Decision.Allowed(Vector(LimitState(check.limit, check.key, Some(0), Some(1.minute))), false)
+      first shouldBe Decision.Allowed(Vector(LimitState(check.limit, check.key, 1, Some(0), Some(1.minute))), false)
       denied match
         case Decision.Refused(_, _, retry, RefusalReason.OverLimit) => retry should (be > Duration.Zero and be <= 1.minute)
         case other                                                  => fail(other.toString)
@@ -55,6 +55,25 @@ final class LettuceSpec extends AsyncWordSpec, AsyncIOSpec, Matchers, ServiceSui
       plain.longValue shouldBe 0L
       exists.longValue shouldBe 0L
   }
+
+  private def busy(server: Valkey): IO[Assertion] =
+    (Servers.connect(server), Servers.connect(server)).tupled.use { (conn, other) =>
+      val limiter = Limiter(LettuceStore[IO](conn.async(), LettuceConfig.default.withTimeout(100.millis)))
+      val check   = Limit.firstHitWindow("busy", 10, 1.day).onStoreFailure(OnStoreFailure.Refuse).forKey("k")
+      val block   = "local start = os.clock() while os.clock() - start < 1 do end return 1"
+      for
+        _       <- limiter.attempt(check)
+        busy    <- IO.blocking(other.sync().eval[Long](block, io.lettuce.core.ScriptOutputType.INTEGER)).start
+        _       <- IO.sleep(200.millis)
+        refused <- limiter.attempt(check).replicateA(3)
+        _       <- busy.joinWithNever
+        after   <- limiter.peek(check)
+        charged <- limiter.attempt(check)
+      yield
+        refused.foreach(_ should matchPattern { case Decision.Refused(_, _, _, RefusalReason.StoreUnavailable) => })
+        after.states.head.remaining shouldBe Some(9)
+        charged.states.head.remaining shouldBe Some(8)
+    }
 
   "The Lua script" should {
     "pass the same store contract on Valkey 8" in conformance(valkey())
@@ -102,16 +121,28 @@ final class LettuceSpec extends AsyncWordSpec, AsyncIOSpec, Matchers, ServiceSui
           Limit.slidingWindow("tiny", 17, 23.millis),
           Limit.slidingWindow("huge", Int.MaxValue, 49000.days),
           Limit.fixedWindow("fixed", 19, 71.millis),
+          Limit.firstHitWindow("first-hit", 19, 71.millis),
         )
         val random = new scala.util.Random(87001L)
         val cases  = limits.flatMap { limit =>
           val period = limit.algorithm.period.toMillis
           val stride = (period / 13).max(1L)
-          List.tabulate(100) { i =>
-            val time = (i - i % 3 + random.nextInt(5)) * stride
-            val cost = 1 + random.nextInt(limit.algorithm.quota)
-            (time, limit.forKey("key", cost), i % 4 != 0)
-          }
+          val less   = limit.algorithm match
+            case Algorithm.TokenBucket(max, refill, per) => Limit.tokenBucket(limit.name, max - max / 3, refill, per)
+            case Algorithm.SlidingWindow(max, per)       => Limit.slidingWindow(limit.name, max - max / 3, per)
+            case Algorithm.FixedWindow(max, per)         => Limit.fixedWindow(limit.name, max - max / 3, per)
+            case Algorithm.FirstHitWindow(max, per)      => Limit.firstHitWindow(limit.name, max - max / 3, per)
+          List
+            .tabulate(100) { i =>
+              val time = (i - i % 3 + random.nextInt(5)) * stride
+              val used = if i % 5 < 3 then limit else less
+              val cost = 1 + random.nextInt(used.algorithm.quota)
+              (time, used.forKey("key", cost), i % 4 != 0)
+            }
+            .scanLeft((0L, limit.forKey("key"), true)) { case ((last, _, consumed), (time, check, consume)) =>
+              (if consumed then time else time.max(last), check, consume)
+            }
+            .tail
         }
         cases.traverse_ { (time, check, consume) =>
           def run(store: Store[IO]) = store.evaluate("arithmetic", Vector(check), consume)
@@ -140,7 +171,36 @@ final class LettuceSpec extends AsyncWordSpec, AsyncIOSpec, Matchers, ServiceSui
       }
     }
 
-    "restart a key with the new parameters and preserve the longest refusal without partial writes" in {
+    "start afresh over a value it cannot read and keep the limit" in {
+      Servers.connect(valkey()).use { conn =>
+        val limiter = Limiter(LettuceStore[IO](conn.async()), LimiterConfig.default[IO].withKeyPrefix("foreign"))
+        val limits  = List(
+          Limit.fixedWindow("fixed", 2, 1.day),
+          Limit.slidingWindow("sliding", 2, 1.day),
+          Limit.tokenBucket("tokens", 2, 1, 1.day).onStoreFailure(OnStoreFailure.Refuse),
+        )
+        val values  = List("3", "", "garbage", "2|f:2:0:86400000|1798761600000|1|0", "1798761600000|1|0|extra")
+        (limits.zip(List("f86400000", "s86400000", "t1/86400000")), values).tupled.traverse_ { case ((limit, counter), value) =>
+          val check = limit.forKey(value.hashCode.toString)
+          val key   = s"foreign:${limit.name}:$counter:${check.key}"
+          for
+            _         <- IO.blocking(conn.sync().set(key, value))
+            seen      <- limiter.peek(check)
+            untouched <- IO.blocking(conn.sync().get(key))
+            decisions <- limiter.attempt(check).replicateA(3)
+            ttl       <- IO.blocking(conn.sync().pttl(key))
+          yield withClue(s"${limit.name} over '$value'") {
+            untouched shouldBe value
+            seen.states.head.remaining shouldBe Some(2)
+            decisions.map(_.states.head.remaining) shouldBe List(Some(1), Some(0), Some(0))
+            decisions.last should matchPattern { case Decision.Refused(_, _, _, RefusalReason.OverLimit) => }
+            ttl.longValue should be > 0L
+          }
+        }.as(succeed)
+      }
+    }
+
+    "count another algorithm apart and preserve the longest refusal without partial writes" in {
       Servers.connect(valkey()).use { conn =>
         val limiter = Limiter(LettuceStore[IO](conn.async(), LettuceConfig.default.withClock(ManualClock())))
         val fast    = Limit.fixedWindow("fast", 1, 1.second).forKey("k")
@@ -153,7 +213,7 @@ final class LettuceSpec extends AsyncWordSpec, AsyncIOSpec, Matchers, ServiceSui
           changed   <- limiter.attempt(Limit.fixedWindow("slow", 2, 1.second).forKey("k"))
         yield
           first shouldBe a[Decision.Allowed]
-          failed shouldBe Decision.Refused(failed.states, slow.limit, 2.minutes, RefusalReason.OverLimit)
+          failed shouldBe Decision.Refused(failed.states, failed.states(1), 2.minutes, RefusalReason.OverLimit)
           untouched.states.head.remaining shouldBe Some(0)
           changed.states.head.remaining shouldBe Some(1)
       }
@@ -182,7 +242,7 @@ final class LettuceSpec extends AsyncWordSpec, AsyncIOSpec, Matchers, ServiceSui
       }
     }
 
-    "still charge the refused calls when a frozen server resumes" in {
+    "leave the calls it refused uncharged when a paused server resumes" in {
       Servers.connect(valkey()).use { conn =>
         val limiter = Limiter(LettuceStore[IO](conn.async(), LettuceConfig.default.withTimeout(100.millis)))
         val check   = Limit.tokenBucket("frozen", 10, 1, 1.day).onStoreFailure(OnStoreFailure.Refuse).forKey("k")
@@ -198,9 +258,55 @@ final class LettuceSpec extends AsyncWordSpec, AsyncIOSpec, Matchers, ServiceSui
             case Decision.Refused(_, _, _, RefusalReason.StoreUnavailable) => succeed
             case other                                                     => fail(other.toString)
           }
-          after.states.head.remaining shouldBe Some(6)
+          after.states.head.remaining shouldBe Some(9)
       }
     }
+
+    "answer at once while a paused server is out, and count again after it is back" in {
+      Servers.connect(valkey()).use { conn =>
+        val limiter = Limiter(LettuceStore[IO](conn.async(), LettuceConfig.default.withTimeout(200.millis)))
+        val check   = Limit.tokenBucket("outage", 100, 1, 1.day).onStoreFailure(OnStoreFailure.Refuse).forKey("k")
+        for
+          first          <- limiter.attempt(check)
+          _              <- IO.blocking(conn.sync().clientPause(2500))
+          (took, denied) <- limiter.attempt(check).replicateA(200).timed
+          _              <- IO.sleep(4.seconds)
+          _              <- limiter.peek(check)
+          after          <- limiter.attempt(check)
+        yield
+          first.states.head.remaining shouldBe Some(99)
+          denied.foreach(_ should matchPattern { case Decision.Refused(_, _, _, RefusalReason.StoreUnavailable) => })
+          took should be < 2.seconds
+          after.states.head.remaining shouldBe Some(98)
+      }
+    }
+
+    "decide nothing without asking a server that stalled once under concurrent calls" in {
+      Servers.connect(valkey()).use { conn =>
+        val errors   = AtomicInteger()
+        val without  = AtomicInteger()
+        val observer = LimiterObserver[IO] {
+          case _: LimiterEvent.StoreError       => IO(errors.incrementAndGet(): Unit)
+          case _: LimiterEvent.RefusedOnFailure => IO(without.incrementAndGet(): Unit)
+          case _                                => IO.unit
+        }
+        val limiter  = Limiter(LettuceStore[IO](conn.async()), LimiterConfig.default[IO].withObserver(observer))
+        val check    = Limit.tokenBucket("stall", 100000, 1, 1.day).onStoreFailure(OnStoreFailure.Refuse).forKey("k")
+        for
+          _     <- limiter.attempt(check)
+          fiber <- (limiter.attempt(check).iterateWhile(_ => without.get < 1) *> limiter.attempt(check).replicateA_(50)).parReplicateA_(20).start
+          _     <- IO.sleep(100.millis)
+          _     <- IO.blocking(conn.sync().clientPause(300))
+          _     <- fiber.joinWithNever.timeout(10.seconds)
+        yield
+          errors.get should be >= 3
+          without.get shouldBe errors.get
+      }
+    }
+
+    "leave them uncharged after Valkey was busy, and charge as usual afterwards" in busy(valkey())
+    "leave them uncharged after Redis 7 was busy, and charge as usual afterwards" in busy(redis())
+    "leave them uncharged after Redis 8 was busy, and charge as usual afterwards" in busy(redis8())
 
     "treat a malformed reply as a failure for open, closed and mixed checks" in {
       Servers.connect(valkey()).use { conn =>
@@ -223,7 +329,7 @@ final class LettuceSpec extends AsyncWordSpec, AsyncIOSpec, Matchers, ServiceSui
       case LimiterEvent.StoreError(_, _, error) => IO(errors.updateAndGet(_ :+ error): Unit)
       case _                                    => IO.unit
     }
-    val limiter  = Limiter(store, LimiterConfig.default[IO].withObserver(observer))
+    val limiter  = Limiter(store, LimiterConfig.default[IO].withObserver(observer).withTimeoutPause(Duration.Zero))
     val open     = Limit.fixedWindow("open", 1, 1.hour).forKey("k")
     val closed   = Limit.fixedWindow("closed", 1, 1.hour).onStoreFailure(OnStoreFailure.Refuse).forKey("k")
     for
@@ -235,7 +341,7 @@ final class LettuceSpec extends AsyncWordSpec, AsyncIOSpec, Matchers, ServiceSui
     yield
       allowed shouldBe Decision.Allowed(allowed.states, true)
       List(refused, mixed, peek, waited).foreach { decision =>
-        decision shouldBe Decision.Refused(decision.states, closed.limit, 1.second, RefusalReason.StoreUnavailable)
+        decision shouldBe Decision.Refused(decision.states, decision.states.find(_.limit == closed.limit).get, 1.second, RefusalReason.StoreUnavailable)
       }
       errors.get.size shouldBe 5
       withClue(errors.get.toString)(errors.get.forall(expected) shouldBe true)

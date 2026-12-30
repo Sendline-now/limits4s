@@ -1,5 +1,7 @@
 package limits4s.internal
 
+import java.util.concurrent.TimeoutException
+
 import scala.concurrent.duration.*
 
 import limits4s.*
@@ -7,6 +9,7 @@ import limits4s.*
 private[limits4s] final class LimiterImpl[F[*]](store: Store[F], config: LimiterConfig[F])(using F: Effect[F]) extends Limiter[F]:
   private val prefix   = config.keyPrefix
   private val observer = config.observer
+  private val pause    = StorePause(config.timeoutPause)
 
   def attempt(first: Check, others: Check*): F[Decision] = evaluate(first +: others.toVector, consume = true)
   def attemptAll(checks: Iterable[Check]): F[Decision]   = F.suspend(decide(checks.toVector, consume = true))
@@ -14,7 +17,7 @@ private[limits4s] final class LimiterImpl[F[*]](store: Store[F], config: Limiter
   def peekAll(checks: Iterable[Check]): F[Decision]      = F.suspend(decide(checks.toVector, consume = false))
 
   def reset(check: Check): F[Unit] =
-    observe(Operation.Reset, Vector(check.limit.name))(store.reset(prefix, check))(F.raiseError)
+    observe(Operation.Reset, Vector(check.limit.name))(noting(pause.round)(store.reset(prefix, check)))(F.raiseError)
 
   def await(atMost: FiniteDuration)(first: Check, others: Check*): F[Decision] = awaitAll(atMost)(first +: others)
 
@@ -45,39 +48,56 @@ private[limits4s] final class LimiterImpl[F[*]](store: Store[F], config: Limiter
 
   private def evaluate(checks: Vector[Check], consume: Boolean): F[Decision] = F.suspend {
     require(checks.distinctBy(c => (c.limit.name, c.key)).size == checks.size, "each limit name and key must be unique in a call")
-    val names  = checks.map(_.limit.name).distinct
-    val op     = if consume then Operation.Attempt else Operation.Peek
-    val result = observe(op, names) {
-      F.map(store.evaluate(prefix, checks, consume)) { values =>
+    val names = checks.map(_.limit.name).distinct
+    val op    = if consume then Operation.Attempt else Operation.Peek
+
+    def ask(round: Long): F[Decision] = observe(op, names) {
+      F.map(noting(round)(store.evaluate(prefix, checks, consume))) { values =>
         require(values.size == checks.size, "missing store results")
-        val pairs              = checks.zip(values)
-        val states             = pairs.map { (check, value) =>
-          LimitState(check.limit, check.key, Some(value.remaining), Some(value.resetAfter))
+        val states             = checks.zip(values).map { (check, value) =>
+          LimitState(check.limit, check.key, check.cost, Some(value.remaining), Some(value.resetAfter))
         }
-        val (slowest, longest) = pairs.maxBy(_._2.retryAfter)
+        val (blocker, longest) = states.zip(values).maxBy(_._2.retryAfter)
         if longest.retryAfter > Duration.Zero
-        then Decision.Refused(states, slowest.limit, longest.retryAfter, RefusalReason.OverLimit)
+        then Decision.Refused(states, blocker, longest.retryAfter, RefusalReason.OverLimit)
         else Decision.Allowed(states, storeUnavailable = false)
       }
-    } { _ =>
-      val states = checks.map(c => LimitState(c.limit, c.key, None, None))
-      checks.find(_.limit.failurePolicy == OnStoreFailure.Refuse) match
-        case Some(closed) => F.pure(Decision.Refused(states, closed.limit, config.failureRetryAfter, RefusalReason.StoreUnavailable))
-        case None         => F.pure(Decision.Allowed(states, storeUnavailable = true))
-    }
+    }(_ => F.pure(undecided(checks)))
+
+    val result = pause.up match
+      case Some(round) => ask(round)
+      case None        => F.flatMap(F.monotonic)(now => pause.enter(now).fold(F.pure(undecided(checks)))(ask))
 
     if observer.isEmpty then result
     else
       F.flatMap(result) { decision =>
         val events = decision match
-          case Decision.Allowed(_, false)                                    => names.map(LimiterEvent.Allowed(op, _))
-          case Decision.Allowed(_, true)                                     => names.map(LimiterEvent.AllowedOnFailure(op, _))
-          case Decision.Refused(_, limit, _, RefusalReason.OverLimit)        => Vector(LimiterEvent.Refused(op, limit.name))
-          case Decision.Refused(_, limit, _, RefusalReason.StoreUnavailable) => Vector(LimiterEvent.RefusedOnFailure(op, limit.name))
+          case Decision.Allowed(_, false)                                      => names.map(LimiterEvent.Allowed(op, _))
+          case Decision.Allowed(_, true)                                       => names.map(LimiterEvent.AllowedOnFailure(op, _))
+          case Decision.Refused(_, blocker, _, RefusalReason.OverLimit)        => Vector(LimiterEvent.Refused(op, blocker.limit.name))
+          case Decision.Refused(_, blocker, _, RefusalReason.StoreUnavailable) => Vector(LimiterEvent.RefusedOnFailure(op, blocker.limit.name))
         F.map(events.foldLeft(F.pure(()))((acc, event) => F.flatMap(acc)(_ => emit(event))))(_ => decision)
       }
   }
   end evaluate
+
+  private def undecided(checks: Vector[Check]): Decision =
+    val states = checks.map(c => LimitState(c.limit, c.key, c.cost, None, None))
+    states.find(_.limit.failurePolicy == OnStoreFailure.Refuse) match
+      case Some(closed) => Decision.Refused(states, closed, config.failureRetryAfter, RefusalReason.StoreUnavailable)
+      case None         => Decision.Allowed(states, storeUnavailable = true)
+
+  private def noting[A](round: Long)(call: => F[A]): F[A] =
+    val answered = F.map(F.suspend(call)) { value =>
+      pause.answered(round)
+      value
+    }
+    F.handleErrorWith(answered) { error =>
+      F.suspend {
+        if error.isInstanceOf[TimeoutException] then pause.timedOut(round) else pause.answered(round)
+        F.raiseError(error)
+      }
+    }
 
   private def observe[A](op: Operation, names: Vector[String])(call: => F[A])(recover: Throwable => F[A]): F[A] =
     if observer.isEmpty then F.handleErrorWith(F.suspend(call))(recover)

@@ -13,7 +13,7 @@ object TapirLimits:
   def apply[F[*]](
       limiter: Limiter[F],
       style: HeaderStyle = HeaderStyle.Legacy,
-      onRefused: Decision.Refused => ValuedEndpointOutput[?] = _ => ValuedEndpointOutput(statusCode(StatusCode.TooManyRequests).and(stringBody), "Too many requests"),
+      onRefused: Decision.Refused => ValuedEndpointOutput[?] = refusal,
   )(checks: (ServerRequest, AnyEndpoint) => List[Check]): RequestInterceptor[F] =
     new TapirLimitsImpl(limiter, style, onRefused, checks)
 
@@ -42,6 +42,10 @@ object TapirLimits:
             val all = values.toMap
             (all.get("RateLimit"), all.get("RateLimit-Policy"), all.get("Retry-After"))
           }
+
+  private def refusal(refused: Decision.Refused): ValuedEndpointOutput[?] = refused.reason match
+    case RefusalReason.OverLimit        => ValuedEndpointOutput(statusCode(StatusCode.TooManyRequests).and(stringBody), "Too many requests")
+    case RefusalReason.StoreUnavailable => ValuedEndpointOutput(statusCode(StatusCode.ServiceUnavailable).and(stringBody), "Service unavailable")
 
   private def fields(values: (String, Option[String])*): List[(String, String)] =
     values.collect { case (name, Some(value)) => name -> value }.toList
