@@ -5,7 +5,7 @@
 ## Create one limiter
 
 In a project with `cats-effect` and `Scala 3.9`, add
-`libraryDependencies += "now.sendline" %% "limits4s-cats" % "1.0.0"`.
+`libraryDependencies += "now.sendline" %% "limits4s-cats" % "1.1.0"`.
 The runtime import supplies `Effect[IO]` when you construct a limiter.
 
 ```scala

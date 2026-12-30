@@ -9,7 +9,7 @@
 | [Stores](stores.md) | Choose a store, reuse a connection or implement a client. |
 | [HTTP](http.md) | Select trusted keys and return quota headers or a JSON refusal from `Tapir` or `http4s`. |
 | [Outgoing calls](outgoing-calls.md) | Wait for capacity before sending a request. |
-| [Runtimes](runtimes.md) | Use Lettuce with `cats-effect`, `ZIO`, `Kyo` or `rapid`. |
+| [Runtimes](runtimes.md) | Use Lettuce with `cats-effect`, `ZIO`, `Kyo`, `rapid` or `ox`. |
 | [Observability](observability.md) | Separate previews from charges and track store failures. |
 | [Testing](testing.md) | Move time, inject failures and run the store contract. |
 

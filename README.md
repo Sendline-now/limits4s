@@ -10,7 +10,7 @@
 Rate limiting for `Scala 3` that holds across every copy of a backend. A limit is a plain value. One call checks
 several limits for one request, spends quota on all of them or on none, and says which limit refused and when to
 retry. Counters live in memory or in `Valkey` and `Redis`, through a connection the application already has. Runs on
-`cats-effect`, `ZIO`, `Kyo` and `rapid`.
+`cats-effect`, `ZIO`, `Kyo`, `rapid` and `ox`.
 
 **By default, a limit allows requests when the store is down.** Use `.onStoreFailure(OnStoreFailure.Refuse)`
 for sensitive operations. One such limit closes the whole request on a store error.
@@ -78,7 +78,7 @@ the outage behavior a property of each limit.
   `Retry-After`, and the rate limit header fields in two styles.
 * **Metrics and tests.** Decisions, store errors and store time through `metrics4s`, with a `Grafana`
   dashboard. A testkit with a clock you move, a store that fails on demand and the contract every store has to pass.
-* **Four runtimes, each its own module.** The core depends on none of them, only on the interfaces of
+* **Five runtimes, each its own module.** The core depends on none of them, only on the interfaces of
   [`bridge4s`](https://github.com/Sendline-now/bridge4s).
 
 ## Modules
@@ -90,6 +90,7 @@ the outage behavior a property of each limit.
 | `limits4s-zio` | the instance for `zio.Task` | `bridge4s-zio`, `zio` 2 |
 | `limits4s-kyo` | the instance for `KIO` | `bridge4s-kyo`, `kyo-core` 1.0 |
 | `limits4s-rapid` | the instance for `rapid.Task` | `bridge4s-rapid`, `rapid-core` 2 |
+| `limits4s-ox` | the instance for `Direct`, which is `Ox ?=> A` | `bridge4s-ox`, `ox` 1 |
 | `limits4s-lettuce` | the shared store over Lettuce commands, also from a `redis4cats` connection | `lettuce-core` 6.8 or 7 |
 | `limits4s-zio-redis` | the shared store over a `zio.redis.Redis` | `zio-redis` 1.3 |
 | `limits4s-tapir` | a request interceptor and the header outputs | `tapir-server` 1.14 |
@@ -103,8 +104,8 @@ Add a runtime, and a store module when several copies share the limit:
 
 ```scala
 libraryDependencies ++= Seq(
-  "now.sendline" %% "limits4s-cats"    % "1.0.0",
-  "now.sendline" %% "limits4s-lettuce" % "1.0.0",
+  "now.sendline" %% "limits4s-cats"    % "1.1.0",
+  "now.sendline" %% "limits4s-lettuce" % "1.1.0",
 )
 ```
 
@@ -401,7 +402,7 @@ object StoreTests:
 | [Stores](docs/stores.md) | choose a store, reuse a connection or write a client |
 | [HTTP](docs/http.md) | choose trusted keys and return the header fields from `tapir` or `http4s` |
 | [Outgoing calls](docs/outgoing-calls.md) | wait for capacity before sending a request |
-| [Runtimes](docs/runtimes.md) | use the shared store with `cats-effect`, `ZIO`, `Kyo` or `rapid` |
+| [Runtimes](docs/runtimes.md) | use the shared store with `cats-effect`, `ZIO`, `Kyo`, `rapid` or `ox` |
 | [Observability](docs/observability.md) | tell previews from charges and watch store failures |
 | [Testing](docs/testing.md) | move time, inject failures and run the store contract |
 
@@ -446,7 +447,7 @@ The table follows each project's own documentation as of December 2026.
 | **Several limits in one decision** | any number of limits, each with its own key, charged together or not at all | several bandwidths inside one bucket | one bucket for the wrapped app | one rate per limiter |
 | **Over the limit** | a `Decision.Refused` with the limit and the time to wait; `await` waits | `tryConsume` answers; a blocking call waits | `429`; the default response carries no `Retry-After` | the job waits in a queue |
 | **The store is down** | decided by each limit: allow or refuse | an exception that is yours to handle | not applicable | not applicable |
-| **Scala runtimes** | `cats-effect`, `ZIO`, `Kyo`, `rapid` | a Java API: blocking, or `CompletableFuture` | `cats-effect` | `cats-effect` |
+| **Scala runtimes** | `cats-effect`, `ZIO`, `Kyo`, `rapid`, `ox` | a Java API: blocking, or `CompletableFuture` | `cats-effect` | `cats-effect` |
 | **HTTP** | `tapir`, `http4s` server and client, `sttp`, the rate limit header fields | servlet filter examples; a third-party Spring Boot starter | `http4s` server middleware | none |
 
 Choose `Bucket4j` on Java, or when the count has to live in a backend other than `Valkey` and `Redis`: it supports

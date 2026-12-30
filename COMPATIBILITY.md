@@ -10,19 +10,21 @@ The published modules use `Scala 3.9.0` and target Java 17 class files. The inte
 | Modules | Lowest JVM tested for unit tests |
 | --- | --- |
 | Core, testkit, `cats-effect`, `ZIO`, `rapid`, both stores and the three integrations | 17 |
+| `ox` | 21 |
 | `Kyo` | 25 |
 
 The server tests run on Java 25. The store module tests on Java 17 exercise configuration.
 
-## Dependencies for 1.0.0
+## Dependencies for 1.1.0
 
 | Module | Version in this build |
 | --- | --- |
-| `limits4s-core` | `bridge4s-core` 1.0.0 |
+| `limits4s-core` | `bridge4s-core` 1.0.1 |
 | `limits4s-cats` | `cats-effect-kernel` 3.7.2 |
 | `limits4s-zio` | `zio` 2.1.28 |
 | `limits4s-kyo` | `kyo-core` 1.0.0-RC7 |
 | `limits4s-rapid` | `rapid-core` 2.10.0 |
+| `limits4s-ox` | `ox` 1.1.3 |
 | `limits4s-lettuce` | `lettuce-core` 6.8.2.RELEASE with Netty 4.1.142.Final and Reactor 3.8.10, also tested on Lettuce 7.9.0.RELEASE |
 | `limits4s-zio-redis` | `zio-redis` 1.3.3 |
 | `limits4s-tapir` | `tapir-server` 1.14.5 |

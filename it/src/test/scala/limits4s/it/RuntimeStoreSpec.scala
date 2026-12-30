@@ -2,6 +2,7 @@ package limits4s.it
 
 import scala.concurrent.duration.*
 
+import ox.supervised
 import cats.effect.IO
 import org.scalatest.Assertion
 import org.scalatest.wordspec.AsyncWordSpec
@@ -13,9 +14,11 @@ import testkit4s.framework.scalatest.ServiceSuite
 
 import limits4s.*
 import limits4s.runtime.kyo.KIO
+import limits4s.runtime.ox.Direct
 import limits4s.lettuce.{LettuceConfig, LettuceStore}
 import limits4s.testkit.{ManualClock, StoreConformance}
 
+import limits4s.runtime.ox.OxInstances.given
 import limits4s.runtime.zio.ZioInstances.given
 import limits4s.runtime.kyo.KyoInstances.given
 import limits4s.runtime.rapid.RapidInstances.given
@@ -45,6 +48,7 @@ final class RuntimeStoreSpec extends AsyncWordSpec, AsyncIOSpec, Matchers, Servi
   "Lettuce on Valkey" should {
     "pass the contract and enforce a shared quota under ZIO" in verify[zio.Task]("zio")([A] => (task: zio.Task[A]) => Servers.run(task))
     "pass the contract and enforce a shared quota under rapid" in verify[rapid.Task]("rapid")([A] => (task: rapid.Task[A]) => IO.fromFuture(IO(task.toFuture)))
+    "pass the contract and enforce a shared quota under ox" in verify[Direct]("ox")([A] => (task: Direct[A]) => IO.blocking(supervised(task)))
     "pass the contract and enforce a shared quota under Kyo" in {
       verify[KIO]("kyo")([A] => (task: KIO[A]) => IO.blocking(Sync.Unsafe.evalOrThrow(KyoApp.runAndBlock(Duration.fromScala(10.seconds))(task))))
     }

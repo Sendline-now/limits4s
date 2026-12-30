@@ -4,7 +4,7 @@
 
 ## Control the clock and store
 
-Add `"now.sendline" %% "limits4s-testkit" % "1.0.0" % Test` alongside the runtime module.
+Add `"now.sendline" %% "limits4s-testkit" % "1.1.0" % Test` alongside the runtime module.
 `ManualClock` starts at `2026-01-01T00:00:00Z` by default. Move it to a boundary without waiting.
 
 ```scala

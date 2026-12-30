@@ -2,7 +2,7 @@ import Dependencies.Versions
 
 lazy val requiredJdk = 25
 
-lazy val binaryCompatibleWith = Set.empty[String]
+lazy val binaryCompatibleWith = Set("1.0.0")
 
 lazy val checkedJdk: Int = {
   val running = sys.props.getOrElse("java.specification.version", "unknown")
@@ -56,7 +56,7 @@ lazy val commonSettings = olderJdkSettings ++ Seq(
   organizationHomepage   := Some(uri("https://oss.sendline.now/")),
   homepage               := Some(uri("https://oss.sendline.now/limits4s/")),
   description            := "Atomic rate limits for Scala 3 with in-memory and Valkey and Redis stores",
-  version                := "1.0.0",
+  version                := "1.1.0",
   versionScheme          := Some("semver-spec"),
   scalaVersion           := Versions.scala3,
   parallelExecution      := true,
@@ -162,6 +162,16 @@ lazy val rapid = project
   )
   .dependsOn(core, testkit % "test->compile;test->test")
 
+lazy val ox = project
+  .in(file("runtime/ox"))
+  .settings(commonSettings)
+  .settings(
+    name                  := "limits4s-ox",
+    mimaPreviousArtifacts := Set.empty,
+    libraryDependencies ++= Seq(Dependencies.Bridge4s.ox, Dependencies.Ox.core),
+  )
+  .dependsOn(core, testkit % "test->compile;test->test")
+
 lazy val lettuce = project
   .in(file("store/lettuce"))
   .settings(commonSettings)
@@ -244,7 +254,7 @@ lazy val examples = project
       Dependencies.Cats.catsEffect3Testing % Test,
     ),
   )
-  .dependsOn(core, cats, zio, kyo, rapid, lettuce, zioRedis, tapir, http4s, sttp, metrics4s, grafana, testkit)
+  .dependsOn(core, cats, zio, kyo, rapid, ox, lettuce, zioRedis, tapir, http4s, sttp, metrics4s, grafana, testkit)
 
 lazy val it = project
   .in(file("it"))
@@ -267,7 +277,7 @@ lazy val it = project
       Dependencies.Cats.catsEffect3Testing % Test,
     ),
   )
-  .dependsOn(core, cats, zio, kyo, rapid, lettuce, zioRedis, testkit)
+  .dependsOn(core, cats, zio, kyo, rapid, ox, lettuce, zioRedis, testkit)
 
 lazy val root = project
   .in(file("."))
@@ -292,6 +302,7 @@ lazy val root = project
     zio,
     kyo,
     rapid,
+    ox,
     lettuce,
     zioRedis,
     tapir,

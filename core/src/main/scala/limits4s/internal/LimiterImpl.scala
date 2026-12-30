@@ -25,19 +25,18 @@ private[limits4s] final class LimiterImpl[F[*]](store: Store[F], config: Limiter
     require(atMost >= Duration.Zero, "atMost must be non-negative")
     val all = checks.toVector
     F.flatMap(F.monotonic) { start =>
-      def loop(budget: FiniteDuration): F[Decision] =
+      F.tailRecM(atMost) { budget =>
         F.flatMap(decide(all, consume = true)) {
           case refusal @ Decision.Refused(_, _, retry, RefusalReason.OverLimit) =>
             F.flatMap(F.monotonic) { now =>
               val elapsed = (now.toNanos - start.toNanos).max(0L).nanos
               if retry > budget || elapsed > atMost - retry
-              then F.pure(refusal)
-              else F.flatMap(F.sleep(retry))(_ => loop(budget - retry))
+              then F.pure(Right(refusal))
+              else F.map(F.sleep(retry))(_ => Left(budget - retry))
             }
-          case decision                                                         => F.pure(decision)
+          case decision                                                         => F.pure(Right(decision))
         }
-
-      loop(atMost)
+      }
     }
   }
 

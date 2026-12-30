@@ -2,6 +2,13 @@
 
 [Back to the README](README.md)
 
+## 1.1.0
+
+- `limits4s-ox`, for [ox](https://ox.softwaremill.com): inside a `supervised` scope a check returns its `Decision`. Needs
+  Java 21. See [Runtimes](docs/runtimes.md#ox).
+
+Binary compatible with 1.0.0.
+
 ## 1.0.0
 
 The first public release.
