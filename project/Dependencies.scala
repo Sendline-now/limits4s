@@ -9,7 +9,9 @@ object Dependencies {
     val catsEffect3       = "3.7.2"
     val catsEffectTesting = "1.8.0"
 
-    val bridge4s = "1.0.0"
+    val bridge4s = "1.0.1"
+
+    val ox = "1.1.3"
 
     val tapir     = "1.14.5"
     val http4s    = "0.23.39"
@@ -42,10 +44,15 @@ object Dependencies {
     val zio   = "now.sendline" %% "bridge4s-zio"   % Versions.bridge4s
     val kyo   = "now.sendline" %% "bridge4s-kyo"   % Versions.bridge4s
     val rapid = "now.sendline" %% "bridge4s-rapid" % Versions.bridge4s
+    val ox    = "now.sendline" %% "bridge4s-ox"    % Versions.bridge4s
   }
 
   object Zio {
     val redis = "dev.zio" %% "zio-redis" % Versions.zioRedis
+  }
+
+  object Ox {
+    val core = "com.softwaremill.ox" %% "core" % Versions.ox
   }
 
   object Tapir {

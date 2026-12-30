@@ -66,7 +66,7 @@ jobs:
             tasks: "core/testOnly *; lettuce/testOnly *; zioRedis/testOnly *; tapir/testOnly *; http4s/testOnly *; sttp/testOnly *; metrics4s/testOnly *; grafana/testOnly *; testkit/testOnly *; cats/testOnly *; zio/testOnly *; rapid/testOnly *"
           - java: "21"
             probe: rapid
-            tasks: "rapid/testOnly *"
+            tasks: "rapid/testOnly *; ox/testOnly *"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
