@@ -454,6 +454,12 @@ many. Choose `Throttle` to cap one `http4s` app in one process. Choose `upperbou
 inside one process. Choose `limits4s` when several copies of a Scala backend share limits per caller, when one
 request falls under several limits, or when the service has to keep working while the limiter's store is down.
 
+## Adopters
+
+- [Sendline](https://sendline.now)
+
+Using limits4s in production? Open a pull request adding your company to this list.
+
 ## Contributing
 
 Bug reports and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). This project follows the
