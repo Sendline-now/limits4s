@@ -60,8 +60,8 @@ the outage behavior a property of each limit.
 
 ## What you get
 
-* **Limits as values.** `Limit.tokenBucket`, `Limit.slidingWindow` and `Limit.fixedWindow` give a named limit.
-  `limit.forKey(key)` or `limit.forKey(key, cost)` binds it to a caller.
+* **Limits as values.** `Limit.tokenBucket`, `Limit.slidingWindow`, `Limit.fixedWindow` and `Limit.firstHitWindow`
+  give a named limit. `limit.forKey(key)` or `limit.forKey(key, cost)` binds it to a caller.
 * **Several limits, one decision.** `attempt(a, b, c)` charges all of them or none. With a shared store that is one
   script call and one round trip. A refusal names the limit that refused and the exact time to wait.
 * **A shared store through your own connection.** `Valkey` and `Redis` through Lettuce, through a `redis4cats`
@@ -69,35 +69,42 @@ the outage behavior a property of each limit.
   the copies of a backend cannot disagree about it.
 * **An outage policy for each limit.** Allow or refuse when the store fails or times out. A store error never
   surfaces as a failed effect from a check: it becomes a decision.
+* **No late charges after a freeze.** A server that freezes and comes back runs the commands it had
+  received. The script sees that they are late and leaves the counters alone.
+* **A limit that holds through a rolling deploy.** Raise or lower the quota, and the old and the new copies keep
+  drawing from one count.
 * **Waiting for outgoing calls.** `await` sleeps until the limits allow, up to a budget, and can be canceled.
-* **HTTP wiring.** A `tapir` interceptor, `http4s` server and client middleware, `429` with `Retry-After`, and the
-  rate limit header fields in two styles.
-* **Metrics and tests.** Decisions, store errors and store time through `metrics4s`. A testkit with a clock you
-  move, a store that fails on demand and the contract every store has to pass.
-* **Four runtimes, each its own module.** The core depends on none of them and on nothing else.
+* **HTTP wiring.** A `tapir` interceptor, `http4s` server and client middleware, an `sttp` backend wrapper, `429` with
+  `Retry-After`, and the rate limit header fields in two styles.
+* **Metrics and tests.** Decisions, store errors and store time through `metrics4s`, with a `Grafana`
+  dashboard. A testkit with a clock you move, a store that fails on demand and the contract every store has to pass.
+* **Four runtimes, each its own module.** The core depends on none of them, only on the interfaces of
+  [`bridge4s`](https://github.com/Sendline-now/bridge4s).
 
 ## Modules
 
 | module | what it adds | depends on |
 | --- | --- | --- |
-| `limits4s-core` | `Limit`, `Limiter`, `Decision`, the in-memory store, `ScriptStore`, header values | nothing |
-| `limits4s-cats` | the instance for any `F` with `cats.effect.Async` | `cats-effect-kernel` 3 |
-| `limits4s-zio` | the instance for `zio.Task` | `zio` 2 |
-| `limits4s-kyo` | the instance for `KIO` | `kyo-core` 1.0 |
-| `limits4s-rapid` | the instance for `rapid.Task` | `rapid-core` 2 |
+| `limits4s-core` | `Limit`, `Limiter`, `Decision`, the in-memory store, `ScriptStore`, header values | `bridge4s-core` |
+| `limits4s-cats` | the instance for any `F` with `cats.effect.Async` | `bridge4s-cats`, `cats-effect-kernel` 3 |
+| `limits4s-zio` | the instance for `zio.Task` | `bridge4s-zio`, `zio` 2 |
+| `limits4s-kyo` | the instance for `KIO` | `bridge4s-kyo`, `kyo-core` 1.0 |
+| `limits4s-rapid` | the instance for `rapid.Task` | `bridge4s-rapid`, `rapid-core` 2 |
 | `limits4s-lettuce` | the shared store over Lettuce commands, also from a `redis4cats` connection | `lettuce-core` 6.8 or 7 |
 | `limits4s-zio-redis` | the shared store over a `zio.redis.Redis` | `zio-redis` 1.3 |
 | `limits4s-tapir` | a request interceptor and the header outputs | `tapir-server` 1.14 |
 | `limits4s-http4s` | server middleware and a client middleware that waits | `http4s-server`, `http4s-client` 0.23 |
+| `limits4s-sttp` | a client wrapper that waits | `sttp` client 4 |
 | `limits4s-metrics4s` | metrics from the limiter's events | `metrics4s-core` 2 |
+| `limits4s-metrics4s-grafana` | a dashboard for these metrics | `metrics4s-grafana` 2 |
 | `limits4s-testkit` | `ManualClock`, `FaultyStore`, `StoreConformance` | the core only |
 
 Add a runtime, and a store module when several copies share the limit:
 
 ```scala
 libraryDependencies ++= Seq(
-  "now.sendline" %% "limits4s-cats"    % "0.1.0",
-  "now.sendline" %% "limits4s-lettuce" % "0.1.0",
+  "now.sendline" %% "limits4s-cats"    % "1.0.0",
+  "now.sendline" %% "limits4s-lettuce" % "1.0.0",
 )
 ```
 
@@ -127,7 +134,7 @@ object Letters:
     }
 ```
 
-`Decision.Refused` carries the limit that refused, the reason and the time to wait. The debit happens before `send`:
+`Decision.Refused` carries the check that refused, the reason and the time to wait. The debit happens before `send`:
 if delivery fails, the request has still spent quota.
 
 `Limiter.inMemory` counts in one process. It is the right store for a single copy and for tests.
@@ -187,9 +194,10 @@ object Visits:
 `attemptAll`, `peekAll` and `awaitAll` take the checks as a collection, for a request whose limits are known only
 at run time. An empty collection is allowed.
 
-Three algorithms: a token bucket that refills continuously, a sliding window counter, and a fixed window
-that starts over at every multiple of its period. [Limits and algorithms](docs/limits-and-algorithms.md) says how each
-one counts, how exact it is and how long a caller can wait.
+Four algorithms: a token bucket that refills continuously, a sliding window counter, a fixed window that starts
+over at every multiple of its period, and a window that starts with the caller's first hit, as a hand-written counter
+with an expiry does. [Limits and algorithms](docs/limits-and-algorithms.md) says how each one counts, how exact it is
+and how long a caller can wait.
 
 ## Count only failures
 
@@ -235,11 +243,17 @@ Each limit decides for itself:
   checked together, one that says `Refuse` refuses the request.
 
 A timeout counts as a failure. The default is 250 ms for each command. The library never sends a failed command
-again on its own, because a command that timed out may have been applied.
+again on its own, because a command that timed out may have been applied. With Lettuce, turn off its command queue:
+[Stores](docs/stores.md#lettuce) shows the option and what an outage costs without it.
 
-**A refusal during an outage can still spend quota.** A server that freezes and comes back runs the commands it had
-already received, and those callers were told `StoreUnavailable` long ago. A caller who was never let in can then find
-the quota spent. A server that was stopped has nothing left to run.
+**An outage does not cost every request a timeout.** After three timeouts in a row the limiter stops asking the store
+and lets each limit's policy answer at once. One request a second still tries the store, and the first answer ends the
+pause. `LimiterConfig.default[IO].withTimeoutPause(5.seconds)` changes the second, `Duration.Zero` turns the pause off.
+
+**A refusal during a freeze does not spend quota.** A server that freezes and comes back runs the commands it had
+already received, although their callers were told `StoreUnavailable` long ago. Each call carries the time until which
+it may run, so the script leaves the counters alone. [Stores](docs/stores.md#a-server-that-freezes) says how and lists
+the exceptions.
 
 ## HTTP
 
@@ -263,8 +277,9 @@ object TapirRequests:
     }
 ```
 
-A refused request gets `429`, `Retry-After` in whole seconds and the rate limit header fields. This interceptor
-writes them in the structured style:
+A refused request gets `429`, `Retry-After` in whole seconds and the rate limit header fields. If a limit
+refuses because its store is down, the answer is `503` with `Retry-After` alone. This interceptor writes the fields
+in the structured style:
 
 ```text
 RateLimit: "sign-in-ip";a=0;w=37
@@ -302,7 +317,8 @@ object Outbound:
 ```
 
 [Outgoing calls](docs/outgoing-calls.md) has the `http4s` client middleware that does this for every request. When
-its wait runs out it answers `429` itself, marked with a `Limits4s-Refusal` header, and the request is never sent.
+its wait runs out it answers `429` itself, marked with a `Limits4s-Refusal` header, and the request is never sent. The
+`sttp` wrapper fails the call with a `LimitRefusedException` instead.
 
 ## Metrics
 
@@ -332,7 +348,8 @@ object Monitoring:
     }
 ```
 
-Without `metrics4s`, pass your own `LimiterObserver`. [Observability](docs/observability.md) lists the events.
+`limits4s-metrics4s-grafana` has a dashboard for them. Without `metrics4s`, pass your own `LimiterObserver`.
+[Observability](docs/observability.md) lists the events.
 
 ## Tests
 
@@ -395,8 +412,8 @@ not here yet. Every code block on this page and in the guides is a
 
 ## Requirements
 
-`Scala 3.9` or newer. The artifacts run on `Java 17` or newer, except `limits4s-rapid`, which needs `Java 21`
-because `rapid` does, and `limits4s-kyo`, which needs `Java 25` because `Kyo` does.
+`Scala 3.9` or newer. The artifacts run on `Java 17` or newer, except `limits4s-kyo`, which needs `Java 25` because
+`Kyo` does.
 
 The shared store is tested on `Valkey` 8.1, `Redis` 7.4 and `Redis` 8.2, with Lettuce 6.8.2 and 7.9.0 and with
 `zio-redis` 1.3.3.
@@ -411,11 +428,11 @@ The shared store is tested on `Valkey` 8.1, `Redis` 7.4 and `Redis` 8.2, with Le
   they expire. Use the shared store when keys come from the internet.
 * **The sliding window is a counter, not a log.** It weighs the previous window and can be off by at most that
   window's count. [DESIGN.md](DESIGN.md) states the bound.
-* **Changing a limit starts its counter again.** A counter remembers the algorithm, quota and period it was written
-  with. While old and new copies of a backend run side by side, each write from the other version clears the count,
-  so that limit does not hold until the rollout ends. Give a changed limit a new name if it has to hold throughout.
+* **Another period starts another counter.** While old and new copies of a backend run side by side, a caller can get
+  the quota of each. A changed quota keeps the count.
 * **A charge is not refunded.** If the work fails after an allowed `attempt`, the quota is spent.
-* **`await` does not queue.** Waiters compete again after each sleep, in no particular order.
+* **`await` does not queue.** Waiters compete again after each sleep, in no particular order, and each try is a store
+  call. Many waiters on one key are expensive.
 * **Rates only.** There is no limit on requests in flight.
 
 ## How it compares
@@ -425,12 +442,12 @@ The table follows each project's own documentation as of December 2026.
 | | `limits4s` | [`Bucket4j`](https://github.com/bucket4j/bucket4j) | [`http4s` `Throttle`](https://http4s.org/v0.23/docs/server-middleware.html) | [`upperbound`](https://github.com/SystemFw/upperbound) |
 | --- | --- | --- | --- | --- |
 | **Where the count lives** | memory, or `Valkey` and `Redis` | memory, or one of many backends: `Redis` and `Valkey` clients, JCache grids, JDBC databases, `MongoDB` and others | memory of one process; its `TokenBucket` can be implemented over a remote service by you | memory of one process |
-| **Algorithms** | token bucket, sliding window counter, fixed window | token bucket, with several refill styles | token bucket | a minimum interval between jobs |
+| **Algorithms** | token bucket, sliding window counter, fixed window, window from the first hit | token bucket, with several refill styles | token bucket | a minimum interval between jobs |
 | **Several limits in one decision** | any number of limits, each with its own key, charged together or not at all | several bandwidths inside one bucket | one bucket for the wrapped app | one rate per limiter |
 | **Over the limit** | a `Decision.Refused` with the limit and the time to wait; `await` waits | `tryConsume` answers; a blocking call waits | `429`; the default response carries no `Retry-After` | the job waits in a queue |
 | **The store is down** | decided by each limit: allow or refuse | an exception that is yours to handle | not applicable | not applicable |
 | **Scala runtimes** | `cats-effect`, `ZIO`, `Kyo`, `rapid` | a Java API: blocking, or `CompletableFuture` | `cats-effect` | `cats-effect` |
-| **HTTP** | `tapir`, `http4s` server and client, the rate limit header fields | servlet filter examples; a third-party Spring Boot starter | `http4s` server middleware | none |
+| **HTTP** | `tapir`, `http4s` server and client, `sttp`, the rate limit header fields | servlet filter examples; a third-party Spring Boot starter | `http4s` server middleware | none |
 
 Choose `Bucket4j` on Java, or when the count has to live in a backend other than `Valkey` and `Redis`: it supports
 many. Choose `Throttle` to cap one `http4s` app in one process. Choose `upperbound` to run jobs at a steady pace

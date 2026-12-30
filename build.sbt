@@ -56,7 +56,7 @@ lazy val commonSettings = olderJdkSettings ++ Seq(
   organizationHomepage   := Some(uri("https://oss.sendline.now/")),
   homepage               := Some(uri("https://oss.sendline.now/limits4s/")),
   description            := "Atomic rate limits for Scala 3 with in-memory and Valkey and Redis stores",
-  version                := "0.1.0",
+  version                := "1.0.0",
   versionScheme          := Some("semver-spec"),
   scalaVersion           := Versions.scala3,
   parallelExecution      := true,
@@ -111,7 +111,8 @@ lazy val core = project
   .in(file("core"))
   .settings(commonSettings)
   .settings(
-    name := "limits4s-core"
+    name := "limits4s-core",
+    libraryDependencies += Dependencies.Bridge4s.core,
   )
 
 lazy val testkit = project
@@ -126,7 +127,7 @@ lazy val cats = project
   .settings(
     name := "limits4s-cats",
     libraryDependencies ++= Seq(
-      Dependencies.Cats.catsEffect3Kernel,
+      Dependencies.Bridge4s.cats,
       Dependencies.Cats.catsEffect3        % Test,
       Dependencies.Cats.catsEffect3Testing % Test,
     ),
@@ -138,7 +139,7 @@ lazy val zio = project
   .settings(commonSettings)
   .settings(
     name := "limits4s-zio",
-    libraryDependencies += Dependencies.Zio.zio,
+    libraryDependencies += Dependencies.Bridge4s.zio,
   )
   .dependsOn(core, testkit % "test->compile;test->test")
 
@@ -148,7 +149,7 @@ lazy val kyo = project
   .settings(
     name                  := "limits4s-kyo",
     mimaPreviousArtifacts := Set.empty,
-    libraryDependencies += Dependencies.Kyo.kyoCore,
+    libraryDependencies += Dependencies.Bridge4s.kyo,
   )
   .dependsOn(core, testkit % "test->compile;test->test")
 
@@ -157,7 +158,7 @@ lazy val rapid = project
   .settings(commonSettings)
   .settings(
     name := "limits4s-rapid",
-    libraryDependencies += Dependencies.Rapid.rapidCore,
+    libraryDependencies += Dependencies.Bridge4s.rapid,
   )
   .dependsOn(core, testkit % "test->compile;test->test")
 
@@ -201,6 +202,15 @@ lazy val http4s = project
   )
   .dependsOn(core, cats % Test, testkit % Test)
 
+lazy val sttp = project
+  .in(file("integrations/sttp"))
+  .settings(integrationSettings)
+  .settings(
+    name := "limits4s-sttp",
+    libraryDependencies ++= Seq(Dependencies.Sttp.core, Dependencies.Sttp.cats),
+  )
+  .dependsOn(core, cats % Test, testkit % Test)
+
 lazy val metrics4s = project
   .in(file("integrations/metrics4s"))
   .settings(integrationSettings)
@@ -209,6 +219,15 @@ lazy val metrics4s = project
     libraryDependencies ++= Seq(Dependencies.Metrics4s.core, Dependencies.Metrics4s.cats, Dependencies.Metrics4s.testkit),
   )
   .dependsOn(core, cats % Test, testkit % Test)
+
+lazy val grafana = project
+  .in(file("integrations/grafana"))
+  .settings(commonSettings)
+  .settings(
+    name := "limits4s-metrics4s-grafana",
+    libraryDependencies += Dependencies.Metrics4s.grafana,
+  )
+  .dependsOn(core, metrics4s)
 
 lazy val examples = project
   .in(file("examples"))
@@ -225,7 +244,7 @@ lazy val examples = project
       Dependencies.Cats.catsEffect3Testing % Test,
     ),
   )
-  .dependsOn(core, cats, zio, kyo, rapid, lettuce, zioRedis, tapir, http4s, metrics4s, testkit)
+  .dependsOn(core, cats, zio, kyo, rapid, lettuce, zioRedis, tapir, http4s, sttp, metrics4s, grafana, testkit)
 
 lazy val it = project
   .in(file("it"))
@@ -277,6 +296,8 @@ lazy val root = project
     zioRedis,
     tapir,
     http4s,
+    sttp,
     metrics4s,
+    grafana,
     examples,
   )

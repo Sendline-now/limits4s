@@ -29,8 +29,11 @@ object TapirRequests:
 ```
 
 The interceptor checks after successful decoding and security. It calls `attempt` once before endpoint logic.
-On refusal it returns `429` with a plain text body. Supply `onRefused` to return a `ValuedEndpointOutput`
-containing your own status, headers and body. The interceptor adds quota fields to both outcomes.
+On refusal it returns `429` with a plain text body, or `503` when a limit with `OnStoreFailure.Refuse` could not
+reach its store. Supply `onRefused` to return a `ValuedEndpointOutput` containing your own status, headers and body.
+The interceptor adds quota fields to both outcomes.
+An endpoint whose security logic fails is never charged. To limit wrong tokens or passwords checked there, call
+`attempt` in the security logic itself.
 A refusal from the interceptor is not part of any endpoint description, so generated OpenAPI documents
 do not show it. Declare the `429` on the endpoint and check in its server logic, as
 [Authenticated input](#authenticated-input) does, when the documents have to list it.
@@ -140,19 +143,22 @@ object HttpRoutesExample:
   private val reads = Limit.fixedWindow("reads", 120, 1.minute)
 
   def wrap(routes: HttpRoutes[IO], limiter: Limiter[IO], address: Request[IO] => String): HttpRoutes[IO] =
-    Http4sLimits.server(limiter, onRefused = refusal => Response[IO](Status.TooManyRequests).withEntity(s"Limit ${refusal.limit.name} exceeded")) { request =>
+    Http4sLimits.server(limiter, onRefused = refusal => Response[IO](Status.TooManyRequests).withEntity(s"Limit ${refusal.blocker.limit.name} exceeded")) { request =>
       List(reads.forKey(address(request)))
     }(routes)
 ```
 
-The default response is `429` with plain text. A custom `onRefused` can also set a status and headers.
+The default response is `429` with plain text, or `503` when a limit with `OnStoreFailure.Refuse` could not reach
+its store: the caller did nothing wrong, and dashboards should not count an outage as throttling. A custom
+`onRefused` can also set a status and headers. `refusal.reason` tells the two cases apart.
 Both integrations replace fields with the same names when adding rate limit headers.
 
 ## Headers
 
 `RateLimitHeaders.of` returns a list of name and value pairs. A refusal includes `Retry-After` in seconds,
 rounded up. Success reports the policy with the fewest remaining units. A refusal reports the policy
-with the longest wait. The first input wins a tie.
+with the longest wait. The first input wins a tie. When one limit is checked for several keys, the fields describe
+the key that refused.
 
 | Style | Fields |
 | --- | --- |
@@ -170,5 +176,6 @@ A closed outage supplies only `Retry-After` from the configured hint.
 Choose an identity in the application. Use the connection peer for a direct request.
 Trust `X-Forwarded-For` only when that peer is a proxy you operate and the proxy sanitizes the header.
 With multiple trusted hops, walk from the peer toward the client and stop at the first untrusted address.
-Never accept an arbitrary leftmost value from the public internet. See the
+Never accept an arbitrary leftmost value from the public internet. An IPv6 client usually controls a whole `/64`,
+so use the first 64 bits of an IPv6 address as the key, or each new address starts a fresh quota. See the
 [MDN guidance on selecting an IP address](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Forwarded-For#selecting_an_ip_address).

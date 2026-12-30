@@ -5,11 +5,9 @@ import scala.concurrent.duration.Duration
 
 import limits4s.*
 
-private[limits4s] final class InMemoryStoreImpl[F[*]](clock: Clock, encoding: KeyEncoding)(using F: Effect[F]) extends Store[F]:
+private[limits4s] final class InMemoryStoreImpl[F[*]](clock: TimeSource, encoding: KeyEncoding)(using F: Effect[F]) extends Store[F]:
   private val entries = mutable.HashMap.empty[String, (Steps.Entry, Long)]
   private val expiry  = new ExpiryIndex
-
-  private def keyOf(prefix: String, check: Check): String = s"$prefix:${check.limit.name}:${encoding.encode(check.key)}"
 
   private def remove(key: String): Unit =
     entries.remove(key).foreach { (_, time) => expiry.remove(time, key) }
@@ -25,7 +23,7 @@ private[limits4s] final class InMemoryStoreImpl[F[*]](clock: Clock, encoding: Ke
   def evaluate(prefix: String, checks: Vector[Check], consume: Boolean): F[Vector[Store.Result]] = F.delay {
     transaction { now =>
       val steps   = checks.map { check =>
-        val key = keyOf(prefix, check)
+        val key = Store.keyOf(prefix, check, encoding)
         key -> Steps(entries.get(key).map(_._1), now, check)
       }
       val allowed = steps.forall(_._2.before.retryAfter == Duration.Zero)
@@ -41,4 +39,4 @@ private[limits4s] final class InMemoryStoreImpl[F[*]](clock: Clock, encoding: Ke
     }
   }
 
-  def reset(prefix: String, check: Check): F[Unit] = F.delay(transaction(_ => remove(keyOf(prefix, check))))
+  def reset(prefix: String, check: Check): F[Unit] = F.delay(transaction(_ => remove(Store.keyOf(prefix, check, encoding))))

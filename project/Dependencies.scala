@@ -9,15 +9,12 @@ object Dependencies {
     val catsEffect3       = "3.7.2"
     val catsEffectTesting = "1.8.0"
 
-    val zio = "2.1.28"
-
-    val kyo = "1.0.0-RC7"
-
-    val rapid = "2.10.0"
+    val bridge4s = "1.0.0"
 
     val tapir     = "1.14.5"
     val http4s    = "0.23.39"
-    val metrics4s = "2.1.2"
+    val metrics4s = "3.0.0"
+    val sttp      = "4.2.0"
 
     val netty      = "4.1.142.Final"
     val reactor    = "3.8.10"
@@ -35,22 +32,20 @@ object Dependencies {
   }
 
   object Cats {
-    val catsEffect3Kernel  = "org.typelevel" %% "cats-effect-kernel"            % Versions.catsEffect3
     val catsEffect3        = "org.typelevel" %% "cats-effect"                   % Versions.catsEffect3
     val catsEffect3Testing = "org.typelevel" %% "cats-effect-testing-scalatest" % Versions.catsEffectTesting
   }
 
+  object Bridge4s {
+    val core  = "now.sendline" %% "bridge4s-core"  % Versions.bridge4s
+    val cats  = "now.sendline" %% "bridge4s-cats"  % Versions.bridge4s
+    val zio   = "now.sendline" %% "bridge4s-zio"   % Versions.bridge4s
+    val kyo   = "now.sendline" %% "bridge4s-kyo"   % Versions.bridge4s
+    val rapid = "now.sendline" %% "bridge4s-rapid" % Versions.bridge4s
+  }
+
   object Zio {
     val redis = "dev.zio" %% "zio-redis" % Versions.zioRedis
-    val zio   = "dev.zio" %% "zio"       % Versions.zio
-  }
-
-  object Kyo {
-    val kyoCore = ("io.getkyo" %% "kyo-core" % Versions.kyo).excludeAll(ExclusionRule("org.openjdk.jmh"))
-  }
-
-  object Rapid {
-    val rapidCore = "com.outr" %% "rapid-core" % Versions.rapid
   }
 
   object Tapir {
@@ -67,7 +62,13 @@ object Dependencies {
   object Metrics4s {
     val core    = "now.sendline" %% "metrics4s-core"    % Versions.metrics4s
     val cats    = "now.sendline" %% "metrics4s-cats"    % Versions.metrics4s % Test
+    val grafana = "now.sendline" %% "metrics4s-grafana" % Versions.metrics4s
     val testkit = "now.sendline" %% "metrics4s-testkit" % Versions.metrics4s % Test
+  }
+
+  object Sttp {
+    val core = "com.softwaremill.sttp.client4" %% "core" % Versions.sttp
+    val cats = "com.softwaremill.sttp.client4" %% "cats" % Versions.sttp % Test
   }
 
   object Redis4Cats {

@@ -11,7 +11,8 @@ Reusing a connection leaves its lifetime, reconnect behavior and credentials und
 
 `Limiter.inMemory[IO]` owns local state. Use `Store.inMemory[IO]()` to share counters between limiters
 with the same prefix in one process. [Getting started](getting-started.md) shows configuration.
-The next operation removes expired entries. Memory grows with the number of live keys. A restart clears them.
+The next operation removes expired entries. Memory grows with the number of live keys, about 260 bytes each for keys
+of 25 characters, so a million callers take about 260 MB. A restart clears them.
 
 ## Lettuce
 
@@ -37,6 +38,28 @@ object CatsLettuce:
 
 The module compiles against `lettuce-core` `6.8.2.RELEASE`. Tests also run the same class files on
 `7.9.0.RELEASE`. The server tests use Valkey 8.1.10 and Redis 7.4.12 and 8.2.3.
+
+**Set the client to reject commands while it is disconnected.** By default Lettuce queues them. During an outage
+every check then waits for its whole timeout, and the timed-out commands stay in the queue until the connection
+returns, one for each check. Turn the queue off on the connection the limiter uses:
+
+```java
+client.setOptions(ClientOptions.builder()
+    .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
+    .build());
+```
+
+| With the server stopped | Default options | `REJECT_COMMANDS` |
+| --- | --- | --- |
+| 8 checks one after another | 2 s | under 1 ms |
+| commands kept after 20,008 checks | 20,008 | 0 |
+| usable after the server starts | 5 s | 0.25 s |
+
+The table shows the store on its own. A `Limiter` also stops asking [after three timeouts](#a-store-that-keeps-timing-out),
+with either setting.
+
+The option applies to the whole client. If the rest of your application relies on the queue, give the limiter a
+client of its own.
 
 ## redis4cats through Lettuce
 
@@ -149,26 +172,69 @@ object CustomClient:
 - Receive a flat vector of integers. Fail the effect for any other shape or type. Keep the script, argument
   layout and reply layout opaque. They can change in any release.
 - Apply a timeout to each command. `ScriptStore` calls `evalSha` once and, on a miss, `eval` once with
-  identical keys and arguments. A restart or `SCRIPT FLUSH` can make the next call take two timeouts.
+  the same keys and checks. A restart or `SCRIPT FLUSH` can make the next call take two timeouts.
   Never retry other failures automatically. A timed-out write may have succeeded.
-- Pass clock and key encoding through `ScriptConfig.default` when constructing `ScriptStore`.
-  Run [the store contract](testing.md) with the same manual clock as the store.
+- Pass the clock, the key encoding and the timeout through `ScriptConfig.default` when constructing `ScriptStore`. The
+  timeout there must equal the one your client applies, 250 ms unless you set it. The script uses it to
+  [refuse late commands](#operating-valkey-and-redis).
+- Fail a command that ran out of time with `java.util.concurrent.TimeoutException`. It is how the limiter tells a store
+  [that keeps timing out](#a-store-that-keeps-timing-out) from one that answers with an error.
+- Run [the store contract](testing.md) with the same manual clock as the store.
 
 ## Operating Valkey and Redis
 
 Use server time in production. The script reads `TIME` and sets an expiry on successful writes.
 When tests inject a clock, physical expiry still uses real time and has a one-day minimum.
 
-A timeout ends the wait in the application and does not take back the command. A server that freezes, or a
-network that stalls, can deliver and run it later. Its charge then counts from that later moment, whatever the
-caller was told: with `OnStoreFailure.Refuse` a caller who was refused ten times during a freeze can come back to
-an empty quota, and with `Allow` every request that went through is counted afterwards. Commands a stopped server
-never received are not charged, unless your client replays them after reconnecting. `reset` clears such a counter.
+### A server that freezes
+
+A timeout ends the wait in the application and does not take back the command. A server that freezes, or a network
+that stalls, can deliver the command and run it later. The script then sees that the caller has stopped waiting and
+charges nothing. For that, each call carries the time until which it may run, by the server's own clock. The store
+learns that clock from the server's replies, so the clocks of the application and the server need not agree.
+
+What this does not cover:
+
+- The first call of a store, before any reply. It carries no time limit.
+- A command that ran in time while its reply was lost. It is charged.
+- `reset`, which clears the counter whenever it runs.
+- A store with an injected clock.
+
+If the server's clock jumps forward, or a failover leads to a server whose clock is ahead, a call can be refused as
+late while the caller is still waiting. The store then sends it once more with the corrected time, which costs a
+second round trip and can take a second timeout.
+
+### A store that keeps timing out
+
+A server that hangs answers nothing, so every check would wait for its whole timeout. After three timeouts in a row the
+limiter leaves the store alone, and the failure policy of each limit answers at once. The next check tries the store
+right away, so a short stall, such as a garbage collection in your application, ends the pause within one round trip.
+If that check times out too, one check per `timeoutPause` tries again, one second by default. The first reply of the
+store ends the pause. `LimiterConfig` sets the pause with `withTimeoutPause`; `Duration.Zero` turns it off.
+
+- After the store is back, checks can be decided without it for up to one more pause.
+- Checks that wait at the same time count as one timeout. The next one counts only if its check started after the
+  previous timeout, so a single short stall under load does not start a pause.
+- Only a `TimeoutException` counts. An error that arrives at once costs no time, and an error reply shows that the
+  server answers, so a check with a broken key does not switch off the other limits.
+- `reset` always goes to the store, during a pause too.
+- Each `Limiter` keeps its own count. Share one limiter between the parts of an application that use the same store.
+
+### Clusters, keys and errors
 
 A standalone primary can run the entire check in one script. For a cluster, **all keys in one call must share
 a slot**. A common hash tag such as `{accounts}` in the prefix can achieve this. It also sends that traffic to
 one slot. There is no cross-slot partitioning or failover guarantee.
 
-The default key is `limits4s:<name>:<key>`. Choose a distinct `withKeyPrefix` per application or environment.
+The default key is `limits4s:<name>:<window>:<key>`, for example `limits4s:sign-in:s900000:reader`. The third part
+is the algorithm and its period in milliseconds, so a limit whose [period changes](limits-and-algorithms.md#change-a-limit)
+gets a counter of its own. Choose a distinct `withKeyPrefix` per application or environment.
+Keys under the prefix belong to the library. A string there that the script cannot read, such as a counter left by
+other code, counts as an empty state and is overwritten by the next successful charge. A key of another type, such
+as a hash, fails the check, and the failure policy applies.
+
+A store that answers with an error every time, for example because the user has no permission to run scripts or the
+keys of a call belong to different slots, looks like an outage. With the default policy every request is then allowed.
+Call `attempt` once at startup and look at `storeUnavailable`, or watch `StoreError` through an observer.
 `KeyEncoding.Sha256` replaces the last component with a lowercase digest. Predictable keys can still be guessed.
 Decision states contain the original key. Their printed form hides it. Keep the `key` field itself out of logs. See [security](../SECURITY.md).

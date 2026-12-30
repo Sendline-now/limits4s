@@ -57,12 +57,40 @@ final class InMemorySpec extends AnyWordSpec, Matchers:
       limiter.attempt(short, b).get shouldBe a[Decision.Allowed]
       limiter.attempt(short, b, c).get match
         case Decision.Refused(states, blocker, wait, reason) =>
-          blocker shouldBe b.limit
+          blocker shouldBe states(1)
+          blocker.limit shouldBe b.limit
           wait shouldBe 2.minutes
           reason shouldBe RefusalReason.OverLimit
           states.map(_.remaining) shouldBe Vector(Some(0), Some(0), Some(1))
         case other                                           => fail(other.toString)
       limiter.attempt(c).get shouldBe a[Decision.Allowed]
+    }
+
+    "name the refusing key and report its balance in the headers when one limit is checked for two keys" in {
+      val limiter = Limiter.inMemory[Try](ManualClock())
+      val letters = Limit.tokenBucket("letters", 10, 10, 1.hour)
+      limiter.attemptAll(List(letters.forKey("busy", 7), letters.forKey("nearly-spent", 9))).get shouldBe a[Decision.Allowed]
+      limiter.attempt(letters.forKey("nearly-spent"), letters.forKey("busy", 5)).get match
+        case refused: Decision.Refused =>
+          refused.blocker shouldBe LimitState(letters, "busy", 5, Some(3), Some(42.minutes))
+          refused.retryAfter shouldBe 12.minutes
+          RateLimitHeaders.of(refused).toMap shouldBe
+            Map("RateLimit-Limit" -> "10", "RateLimit-Remaining" -> "3", "RateLimit-Reset" -> "2520", "Retry-After" -> "720")
+          RateLimitHeaders.of(refused, HeaderStyle.Structured).toMap.apply("RateLimit") shouldBe "\"letters\";a=3;w=720"
+        case other                     => fail(other.toString)
+    }
+
+    "name the check that refuses on failure when the others allow" in {
+      val store   = new FaultyStore(Store.inMemory[Try](ManualClock()))
+      val limiter = Limiter(store)
+      val open    = Limit.fixedWindow("open", 5, 1.minute)
+      val closed  = Limit.fixedWindow("closed", 5, 1.minute).onStoreFailure(OnStoreFailure.Refuse)
+      store.fail(new IllegalStateException("offline"))
+      limiter.attempt(open.forKey("a"), closed.forKey("b", 2), closed.forKey("c")).get match
+        case refused: Decision.Refused =>
+          refused.reason shouldBe RefusalReason.StoreUnavailable
+          refused.blocker shouldBe LimitState(closed, "b", 2, None, None)
+        case other                     => fail(other.toString)
     }
 
     "take the checks as a collection, decide them together and allow an empty one without calling the store" in {
@@ -77,11 +105,22 @@ final class InMemorySpec extends AnyWordSpec, Matchers:
       limiter.attemptAll(List(caller)).get.states.map(_.remaining) shouldBe Vector(Some(0))
       limiter.attemptAll(List(caller, caller)).failed.get shouldBe a[IllegalArgumentException]
       store.fail(new IllegalStateException("offline"))
-      limiter.attempt(address).get shouldBe Decision.Allowed(Vector(LimitState(address.limit, "a", None, None)), storeUnavailable = true)
+      limiter.attempt(address).get shouldBe Decision.Allowed(Vector(LimitState(address.limit, "a", 1, None, None)), storeUnavailable = true)
       limiter.attemptAll(Nil).get shouldBe Decision.Allowed(Vector.empty, storeUnavailable = false)
       limiter.peekAll(nobody.toList).get shouldBe Decision.Allowed(Vector.empty, storeUnavailable = false)
       limiter.awaitAll(1.second)(Vector.empty).get shouldBe Decision.Allowed(Vector.empty, storeUnavailable = false)
       limiter.awaitAll((-1).second)(Nil).failed.get shouldBe a[IllegalArgumentException]
+    }
+
+    "hold a changed limit while old and new copies take turns" in {
+      val store                                     = Store.inMemory[Try](ManualClock())
+      def admitted(old: Limit, changed: Limit): Int =
+        val copies = List(old, changed).map(limit => (Limiter(store), limit.forKey("k")))
+        List.fill(20)(copies).flatten.count((limiter, check) => limiter.attempt(check).get.isInstanceOf[Decision.Allowed])
+      admitted(Limit.fixedWindow("quota", 5, 1.hour), Limit.fixedWindow("quota", 8, 1.hour)) shouldBe 8
+      admitted(Limit.slidingWindow("less", 8, 1.hour), Limit.slidingWindow("less", 5, 1.hour)) shouldBe 8
+      admitted(Limit.fixedWindow("period", 5, 1.hour), Limit.fixedWindow("period", 5, 2.hours)) shouldBe 10
+      admitted(Limit.fixedWindow("kind", 5, 1.hour), Limit.slidingWindow("kind", 5, 1.hour)) shouldBe 10
     }
 
     "reject duplicate checks before they can overwrite a debit and isolate prefixes" in {

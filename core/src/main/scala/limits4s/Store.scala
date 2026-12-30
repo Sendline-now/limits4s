@@ -9,11 +9,11 @@ import scala.concurrent.duration.FiniteDuration
 
 import limits4s.internal.InMemoryStoreImpl
 
-trait Clock:
+trait TimeSource:
   def now: Instant
 
-object Clock:
-  val system: Clock = new Clock:
+object TimeSource:
+  val system: TimeSource = new TimeSource:
     def now: Instant = Instant.now()
 
 enum KeyEncoding:
@@ -30,5 +30,8 @@ trait Store[F[*]]:
 object Store:
   final case class Result(remaining: Int, resetAfter: FiniteDuration, retryAfter: FiniteDuration)
 
-  def inMemory[F[*]: Effect](clock: Clock = Clock.system, encoding: KeyEncoding = KeyEncoding.Plain): Store[F] =
+  private[limits4s] def keyOf(prefix: String, check: Check, encoding: KeyEncoding): String =
+    s"$prefix:${check.limit.name}:${check.limit.algorithm.counter}:${encoding.encode(check.key)}"
+
+  def inMemory[F[*]: Effect](clock: TimeSource = TimeSource.system, encoding: KeyEncoding = KeyEncoding.Plain): Store[F] =
     new InMemoryStoreImpl(clock, encoding)

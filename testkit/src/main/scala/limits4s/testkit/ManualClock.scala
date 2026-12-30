@@ -5,9 +5,9 @@ import java.util.concurrent.atomic.AtomicReference
 
 import scala.concurrent.duration.FiniteDuration
 
-import limits4s.Clock
+import limits4s.TimeSource
 
-final class ManualClock(initial: Instant) extends Clock:
+final class ManualClock(initial: Instant) extends TimeSource:
   private val current                         = AtomicReference(initial)
   def now: Instant                            = current.get()
   def set(instant: Instant): Unit             = current.set(instant)

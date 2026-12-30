@@ -43,7 +43,7 @@ final class ComparisonSpec extends AsyncWordSpec, AsyncIOSpec, Matchers, Service
                       }
                     }
         yield
-          local.size shouldBe 33
+          local.size shouldBe 38
           remote shouldBe local
           third shouldBe local
       }
@@ -56,6 +56,7 @@ final class ComparisonSpec extends AsyncWordSpec, AsyncIOSpec, Matchers, Service
     val tokens  = Limit.tokenBucket("tokens", 10, 10, 10.seconds)
     val sliding = Limit.slidingWindow("sliding", 10, 60.seconds)
     val fixed   = Limit.fixedWindow("fixed", 10, 60.seconds)
+    val first   = Limit.firstHitWindow("first", 10, 60.seconds)
     val letters = Limit.slidingWindow("letters", 5, 1.hour)
     val callers = Limit.slidingWindow("callers", 30, 1.hour)
     val address = letters.forKey("a")
@@ -70,9 +71,9 @@ final class ComparisonSpec extends AsyncWordSpec, AsyncIOSpec, Matchers, Service
           s"${state.limit.name}=$remaining"
         }.mkString(",")
         val text     = decision match
-          case Decision.Allowed(_, false)                => s"allowed $balances"
-          case Decision.Allowed(_, true)                 => s"allowed $balances reason=StoreUnavailable"
-          case Decision.Refused(_, limit, retry, reason) => s"refused $balances blocker=${limit.name} retryAfterMs=${retry.toMillis} reason=$reason"
+          case Decision.Allowed(_, false)                  => s"allowed $balances"
+          case Decision.Allowed(_, true)                   => s"allowed $balances reason=StoreUnavailable"
+          case Decision.Refused(_, blocker, retry, reason) => s"refused $balances blocker=${blocker.limit.name} retryAfterMs=${retry.toMillis} reason=$reason"
         val outage   = decision.states.forall(_.remaining.isEmpty)
         assert(outage == id.startsWith("E"), s"$id $text")
         s"$id {store} $text"
@@ -103,6 +104,11 @@ final class ComparisonSpec extends AsyncWordSpec, AsyncIOSpec, Matchers, Service
       single("C3", 59999, fixed),
       single("C4", 60000, fixed, 10),
       single("C5", 90000, fixed),
+      single("F1", 30000, first, 4),
+      single("F2", 59999, first, 6),
+      single("F3", 60000, first),
+      single("F4", 89999, first),
+      single("F5", 90000, first, 10),
       step("D1", 0, limiter.attempt(address, caller)),
       step("D2", 0, limiter.attempt(address, caller)),
       step("D3", 0, limiter.attempt(address, caller)),

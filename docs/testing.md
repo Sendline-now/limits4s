@@ -4,7 +4,7 @@
 
 ## Control the clock and store
 
-Add `"now.sendline" %% "limits4s-testkit" % "0.1.0" % Test` alongside the runtime module.
+Add `"now.sendline" %% "limits4s-testkit" % "1.0.0" % Test` alongside the runtime module.
 `ManualClock` starts at `2026-01-01T00:00:00Z` by default. Move it to a boundary without waiting.
 
 ```scala
@@ -41,6 +41,8 @@ object StoreTests:
 ```
 
 `FaultyStore.fail` keeps failing until `recover`. Use `stall` to simulate a delayed timeout.
+After three timeouts in a row the limiter [asks the store only once a second](stores.md#a-store-that-keeps-timing-out).
+A test that needs every call to reach the store sets `withTimeoutPause(Duration.Zero)`.
 The manual clock controls the counters. Runtime sleeps and monotonic time still belong to the runtime.
 
 ## Verify a store

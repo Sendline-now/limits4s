@@ -12,9 +12,9 @@ object RateLimitHeaders:
       case _                         => None
     val known   = decision.states.filter(state => state.remaining.isDefined && state.resetAfter.isDefined)
     val closest = decision match
-      case refused: Decision.Refused => known.filter(_.limit == refused.limit)
-      case _                         => known
-    val headers = closest.minByOption(_.remaining).toList.flatMap { state =>
+      case refused: Decision.Refused => known.find(_ == refused.blocker)
+      case _                         => known.minByOption(_.remaining)
+    val headers = closest.toList.flatMap { state =>
       val remaining = state.remaining.get
       val reset     = seconds(state.resetAfter.get)
       style match

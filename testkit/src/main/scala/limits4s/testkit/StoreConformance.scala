@@ -40,6 +40,14 @@ final class StoreConformance[F[*]](store: Store[F], clock: ManualClock)(using F:
       Row(999, 1, 0, 1, 1),
       Row(1000, 3, 0, 1000),
     ),
+    Limit.firstHitWindow("first-hit", 3, 1.second)                      -> List(
+      Row(500, 1, 3, 0, peek = true),
+      Row(500, 1, 2, 1000),
+      Row(900, 2, 0, 600),
+      Row(1000, 1, 0, 500, 500),
+      Row(1499, 1, 0, 1, 1),
+      Row(1500, 3, 0, 1000),
+    ),
     Limit.tokenBucket("fast", 3, 4, 1.millis)                           -> List(Row(0, 3, 0, 1), Row(0, 1, 0, 1, 1), Row(1, 3, 0, 1)),
     Limit.fixedWindow("backwards", 1, 1.second)                         -> List(Row(777, 1, 0, 223), Row(100, 1, 0, 900, 900), Row(1000, 1, 0, 1000)),
     Limit.tokenBucket("large", Int.MaxValue, Int.MaxValue, 100000.days) -> List(

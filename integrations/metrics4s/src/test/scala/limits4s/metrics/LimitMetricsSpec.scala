@@ -11,9 +11,7 @@ import cats.effect.testing.scalatest.AsyncIOSpec
 
 import limits4s.*
 import limits4s.testkit.{FaultyStore, ManualClock}
-import limits4s.metrics.internal.{Definitions, Outcome}
 
-import limits4s.runtime.cats.CatsInstances.given
 import metrics4s.runtime.cats.CatsInstances.given
 
 final class LimitMetricsSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
@@ -22,17 +20,16 @@ final class LimitMetricsSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
 
   "LimitMetrics" should {
     "keep previews, charges and resets separate, gather limits it was not given under one label and never export a key or an error message" in {
-      val kit                                                 = MetricsTestkit()
-      given Metrics[IO]                                       = kit.metrics[IO]
-      val closed                                              = Limit.fixedWindow("auth", 1, 1.minute).onStoreFailure(OnStoreFailure.Refuse)
-      val names                                               = List(limit.name, closed.name)
-      val store                                               = new FaultyStore(Store.inMemory[IO](ManualClock()))
-      val defs                                                = new Definitions(names)
-      def count(name: String, op: Operation, result: Outcome) =
+      val kit                                                      = MetricsTestkit()
+      given Metrics[IO]                                            = kit.metrics[IO]
+      val closed                                                   = Limit.fixedWindow("auth", 1, 1.minute).onStoreFailure(OnStoreFailure.Refuse)
+      val store                                                    = new FaultyStore(Store.inMemory[IO](ManualClock()))
+      val defs                                                     = LimitMetricDefinitions(List(limit, closed))
+      def count(name: String, op: Operation, result: LimitOutcome) =
         kit.value(defs.decisions, (limit = name, operation = op, outcome = result)).getOrElse(0.0)
-      def errors(name: String, op: Operation)                 =
+      def errors(name: String, op: Operation)                      =
         kit.value(defs.errors, (limit = name, operation = op)).getOrElse(0.0)
-      def calls(op: Operation)                                = kit.histogram(defs.duration, (operation = op)).map(_.count)
+      def calls(op: Operation)                                     = kit.histogram(defs.duration, (operation = op)).map(_.count)
 
       for
         observer <- LimitMetrics[IO](limit, closed)
@@ -48,12 +45,12 @@ final class LimitMetricsSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
         _        <- observer.onEvent(LimiterEvent.Allowed(Operation.Attempt, "forgotten"))
         _        <- observer.onEvent(LimiterEvent.StoreError(Operation.Peek, Vector("forgotten", "overlooked"), new RuntimeException("private-error")))
       yield
-        count("events", Operation.Peek, Outcome.Allowed) shouldBe 1.0
-        count("events", Operation.Attempt, Outcome.Allowed) shouldBe 1.0
-        count("events", Operation.Attempt, Outcome.Refused) shouldBe 1.0
-        count("events", Operation.Attempt, Outcome.AllowedOnFailure) shouldBe 1.0
-        count("auth", Operation.Peek, Outcome.RefusedOnFailure) shouldBe 1.0
-        count("events", Operation.Peek, Outcome.RefusedOnFailure) shouldBe 0.0
+        count("events", Operation.Peek, LimitOutcome.Allowed) shouldBe 1.0
+        count("events", Operation.Attempt, LimitOutcome.Allowed) shouldBe 1.0
+        count("events", Operation.Attempt, LimitOutcome.Refused) shouldBe 1.0
+        count("events", Operation.Attempt, LimitOutcome.AllowedOnFailure) shouldBe 1.0
+        count("auth", Operation.Peek, LimitOutcome.RefusedOnFailure) shouldBe 1.0
+        count("events", Operation.Peek, LimitOutcome.RefusedOnFailure) shouldBe 0.0
         errors("events", Operation.Attempt) shouldBe 1.0
         errors("events", Operation.Reset) shouldBe 1.0
         errors("events", Operation.Peek) shouldBe 1.0
@@ -69,11 +66,12 @@ final class LimitMetricsSpec extends AsyncWordSpec, AsyncIOSpec, Matchers:
         series.exists(line => line.startsWith("limits_store_errors") && line.contains("operation=\"reset\"")) shouldBe true
         kit.text should not include "private-key"
         kit.text should not include "another-key"
-        count("unregistered", Operation.Attempt, Outcome.Allowed) shouldBe 1.0
+        count("unregistered", Operation.Attempt, LimitOutcome.Allowed) shouldBe 1.0
         errors("unregistered", Operation.Peek) shouldBe 1.0
         kit.text should not include "forgotten"
         kit.text should not include "overlooked"
         kit.text should not include "private-error"
+        series.filter(_.startsWith("# TYPE")).map(_.split(' ')(2).stripSuffix("_total")) should contain theSameElementsAs defs.all.map(_.name.value)
     }
 
     "take the limits as a collection, repeated names and an empty one included" in {
