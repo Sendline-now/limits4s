@@ -95,8 +95,8 @@ the outage behavior a property of each limit.
 | `limits4s-tapir` | a request interceptor and the header outputs | `tapir-server` 1.14 |
 | `limits4s-http4s` | server middleware and a client middleware that waits | `http4s-server`, `http4s-client` 0.23 |
 | `limits4s-sttp` | a client wrapper that waits | `sttp` client 4 |
-| `limits4s-metrics4s` | metrics from the limiter's events | `metrics4s-core` 2 |
-| `limits4s-metrics4s-grafana` | a dashboard for these metrics | `metrics4s-grafana` 2 |
+| `limits4s-metrics4s` | metrics from the limiter's events | `metrics4s-core` 3 |
+| `limits4s-metrics4s-grafana` | a dashboard for these metrics | `metrics4s-grafana` 3 |
 | `limits4s-testkit` | `ManualClock`, `FaultyStore`, `StoreConformance` | the core only |
 
 Add a runtime, and a store module when several copies share the limit:
