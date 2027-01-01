@@ -2,6 +2,10 @@
 
 [Back to the README](README.md)
 
+## Unreleased
+
+- metrics4s 3.1.0.
+
 ## 1.1.0
 
 - `limits4s-ox`, for [ox](https://ox.softwaremill.com): inside a `supervised` scope a check returns its `Decision`. Needs
