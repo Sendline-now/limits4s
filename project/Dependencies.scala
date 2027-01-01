@@ -15,7 +15,7 @@ object Dependencies {
 
     val tapir     = "1.14.5"
     val http4s    = "0.23.39"
-    val metrics4s = "3.0.0"
+    val metrics4s = "3.1.0"
     val sttp      = "4.2.0"
 
     val netty      = "4.1.142.Final"
@@ -23,7 +23,7 @@ object Dependencies {
     val lettuce    = "6.8.2.RELEASE"
     val zioRedis   = "1.3.3"
     val redis4cats = "2.0.6"
-    val testkit4s  = "0.2.1"
+    val testkit4s  = "1.0.0"
     val scalatest  = "3.2.20"
   }
 
